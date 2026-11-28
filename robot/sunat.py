@@ -42,6 +42,15 @@ RE_FECHA = re.compile(r"(\d{2}/\d{2}/\d{4})\s+(\d{2}:\d{2})(:\d{2})?")
 RE_SESION_ACTIVA = re.compile(r"sesi[oó]n\s+(activa|abierta)|ya\s+se\s+encuentra\s+conectad", re.I)
 # El contador del buzón: "1-16 de 16", "1 - 25 de 99". Es nuestra verificación.
 RE_CONTADOR = re.compile(r"(\d+)\s*-\s*(\d+)\s+de\s+(\d+)", re.I)
+# El contador tiene su propio elemento en el visor: <span class="cant-correo">1-17 de 17</span>.
+# Leerlo de ahí es más preciso que buscar el patrón en todo el texto de la página.
+SEL_CONTADOR = ".cant-correo"
+# Petición que el visor usa para traer la lista. Verificada en vivo:
+#   GET /ol-ti-itvisornoti/visor/listNotiMenPag?tipoMsj=2&codCarpeta=00&page=1&...
+#   tipoMsj=2 -> Buzón Notificaciones   ·   tipoMsj=1 -> Buzón Mensajes
+# Escuchar su respuesta da la confirmación POSITIVA del servidor: sin un 200 de aquí,
+# un contador en cero no prueba que el buzón esté vacío.
+PETICION_LISTA = "listNotiMenPag"
 # Señales de que el buzón cargó aunque esté vacío.
 MARCAS_BUZON = ("buscar por asunto", "buzón notificaciones", "buzon notificaciones",
                 "buzón mensajes", "mis carpetas")
@@ -107,6 +116,20 @@ def _texto_frames(page: Page) -> str:
         except Exception:
             pass
     return "\n".join(partes)
+
+
+def _contador_del_elemento(page: Page) -> tuple[int, int, int] | None:
+    """Lee el contador de su propio elemento (.cant-correo), en cualquier marco."""
+    for fr in page.frames:
+        try:
+            loc = fr.locator(SEL_CONTADOR).first
+            if loc.count():
+                c = _leer_contador(loc.inner_text(timeout=1200))
+                if c:
+                    return c
+        except Exception:
+            pass
+    return None
 
 
 def _leer_contador(texto: str) -> tuple[int, int, int] | None:
@@ -191,7 +214,23 @@ def _bajar_listas(page: Page) -> None:
             pass
 
 
-def _leer_lista(page: Page, dbg: _Depurador, techo: float) -> Resultado:
+def _espiar_lista(page: Page) -> dict:
+    """Anota el resultado de la petición con la que el visor trae la lista.
+
+    Sin esto, un contador en cero es ambiguo: podría ser un buzón vacío o una página
+    que quedó a medias. Con el 200 del servidor, el 'vacío' queda probado."""
+    marca = {"status": None, "veces": 0}
+
+    def al_responder(resp):
+        if PETICION_LISTA in resp.url:
+            marca["status"] = resp.status
+            marca["veces"] += 1
+
+    page.on("response", al_responder)
+    return marca
+
+
+def _leer_lista(page: Page, dbg: _Depurador, techo: float, lista: dict) -> Resultado:
     """Lee la lista y la VERIFICA contra el contador de SUNAT.
 
     No concluye por reloj: espera a que (a) aparezca el contador y (b) el número de
@@ -212,7 +251,8 @@ def _leer_lista(page: Page, dbg: _Depurador, techo: float) -> Resultado:
         page.wait_for_timeout(1200)
         texto = _texto_frames(page)
         shell = shell or any(m in texto.lower() for m in MARCAS_BUZON)
-        contador = _leer_contador(texto) or contador
+        # Primero su elemento propio; si no está, el patrón sobre el texto como respaldo.
+        contador = _contador_del_elemento(page) or _leer_contador(texto) or contador
 
         crudos = []
         for fr in page.frames:
@@ -234,8 +274,19 @@ def _leer_lista(page: Page, dbg: _Depurador, techo: float) -> Resultado:
             desde, hasta, total = contador
             esperadas = hasta - desde + 1 if total else 0
             if total == 0:
+                # Doble prueba para el caso más delicado: el contador en cero NO basta,
+                # hace falta que el servidor haya respondido 200 a la petición de la lista.
+                if lista["status"] != 200:
+                    if time.time() - inicio < techo * 0.6:
+                        continue                                 # aún puede llegar
+                    dbg.foto(page, "03_buzon_sin_confirmar")
+                    return Resultado("SIN_CONFIRMAR",
+                                     f"El contador marca 0 pero el servidor no confirmó la "
+                                     f"lista (respuesta: {lista['status'] or 'ninguna'}). "
+                                     f"No afirmo que esté vacío.", esperadas=0, total_sunat=0)
                 dbg.foto(page, "03_buzon")
-                return Resultado("VACIO", "SUNAT confirma que el buzón está vacío",
+                return Resultado("VACIO", "SUNAT confirma que el buzón está vacío "
+                                          "(contador en 0 y respuesta 200 del servidor)",
                                  esperadas=0, total_sunat=0)
             # SUNAT carga las tarjetas por tramos a medida que uno baja, así que exigir
             # las N del contador es irreal. Para detectar lo NUEVO basta con el tramo de
@@ -305,13 +356,14 @@ def revisar(contexto: BrowserContext, ruc: str, usuario: str, clave: str,
     page.set_default_timeout(int(techo * 1000))
     logueado = False
     try:
+        lista = _espiar_lista(page)                              # antes de navegar, para no perderla
         print("   entrando a SUNAT...", flush=True)
         fallo = _login(page, ruc, usuario, clave, dbg, techo)
         if fallo:
             res = fallo
         else:
             logueado = True
-            res = _leer_lista(page, dbg, techo)
+            res = _leer_lista(page, dbg, techo, lista)
     except PWTimeout as e:
         dbg.foto(page, "99_timeout", html=False)
         res = Resultado("TIMEOUT", str(e).splitlines()[0][:150])
