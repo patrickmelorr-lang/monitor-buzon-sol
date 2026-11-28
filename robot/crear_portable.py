@@ -228,9 +228,10 @@ def main() -> int:
         print("Falta el cofre de claves. Corre primero:\n   python cofre.py exportar")
         return 1
 
-    if DESTINO.exists():
-        _borrar(DESTINO)
-    (DESTINO / "robot").mkdir(parents=True)
+    # No se borra la carpeta entera: puede tener un entorno 'venv' en uso (Windows
+    # bloquea sus .pyd mientras un panel está abierto) o datos propios del equipo.
+    # Se reemplaza solo lo que este paquete aporta; venv, data y logs quedan intactos.
+    (DESTINO / "robot").mkdir(parents=True, exist_ok=True)
 
     faltan = [n for n in DEL_ROBOT if not (config.ROBOT / n).exists()]
     if faltan:

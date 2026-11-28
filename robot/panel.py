@@ -116,31 +116,35 @@ class Panel:
         self.raiz.protocol("WM_DELETE_WINDOW", self._cerrar)
 
     def _cabecera(self):
-        cab = tk.Frame(self.raiz, bg=AZUL, height=78)
+        # grid (no pack) para que el texto quede centrado verticalmente y no se corte.
+        cab = tk.Frame(self.raiz, bg=AZUL, height=92)
         cab.pack(fill="x")
         cab.pack_propagate(False)
+        cab.grid_columnconfigure(1, weight=1)
+
         logo = RECURSOS / "logo-panel.png"
         if logo.exists():
             try:
                 img = tk.PhotoImage(file=str(logo))
                 self.imagenes.append(img)
-                tk.Label(cab, image=img, bg=AZUL).pack(side="left", padx=(18, 14))
+                tk.Label(cab, image=img, bg=AZUL).grid(row=0, column=0, padx=(18, 14), pady=18)
             except Exception:
                 pass
+
         txt = tk.Frame(cab, bg=AZUL)
-        txt.pack(side="left", pady=14)
+        txt.grid(row=0, column=1, sticky="w")
         tk.Label(txt, text="MONITOR DE NOTIFICACIONES SUNAT", bg=AZUL, fg="#FFFFFF",
-                 font=("Segoe UI Semibold", 15)).pack(anchor="w")
+                 font=("Segoe UI Semibold", 14)).pack(anchor="w")
         tk.Label(txt, text="Grupo Zaragoza Constructora", bg=AZUL, fg=ORO,
-                 font=("Segoe UI", 10)).pack(anchor="w")
+                 font=("Segoe UI", 10)).pack(anchor="w", pady=(2, 0))
 
         der = tk.Frame(cab, bg=AZUL)
-        der.pack(side="right", padx=18)
+        der.grid(row=0, column=2, padx=20, sticky="e")
         self.lbl_tg = tk.Label(der, text="Telegram: comprobando", bg=AZUL, fg="#C9D1DB",
                                font=("Segoe UI", 9))
-        self.lbl_tg.pack(anchor="e", pady=(0, 2))
+        self.lbl_tg.pack(anchor="e")
         self.lbl_reloj = tk.Label(der, text="", bg=AZUL, fg="#8A97A8", font=("Segoe UI", 9))
-        self.lbl_reloj.pack(anchor="e")
+        self.lbl_reloj.pack(anchor="e", pady=(3, 0))
         self._tic_reloj()
 
     def _tic_reloj(self):
@@ -191,6 +195,9 @@ class Panel:
         self.tv_emp.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
 
+        # Selección (en reposo): verde = se revisa, rojo = excluida.
+        self.tv_emp.tag_configure("si", foreground="#157347")
+        self.tv_emp.tag_configure("no", foreground="#A4262C", background="#FBF4F4")
         self.tv_emp.tag_configure("ok", foreground="#1E7B4D")
         self.tv_emp.tag_configure("duda", foreground="#9A6B00", background="#FFF8E6")
         self.tv_emp.tag_configure("falla", foreground="#A4262C", background="#FDF0F0")
@@ -201,12 +208,17 @@ class Panel:
         for e in self.empresas:
             activa = str(e.get("monitorear", "")).upper() in ("SÍ", "SI")
             self.marcadas[e["ruc"]] = activa
-            fid = self.tv_emp.insert("", "end", values=(
+            fid = self.tv_emp.insert("", "end", tags=("si" if activa else "no",), values=(
                 "Sí" if activa else "No", e["alias"], e["ruc"], "—", "", "", "—"))
             self.filas_emp[e["ruc"]] = fid
         self.tv_emp.bind("<Button-1>", self._clic_empresa)
         self._contar()
 
+        # Atajos de teclado para marcar sin usar el mouse.
+        self.tv_emp.bind("<space>", lambda _e: self._alternar_seleccion())
+        self.tv_emp.bind("<Return>", lambda _e: self._alternar_seleccion())
+        self.tv_emp.bind("<Control-a>", lambda _e: (self._marcar(True), "break")[1])
+        self.tv_emp.bind("<Control-d>", lambda _e: (self._marcar(False), "break")[1])
         # Rueda del mouse: el Treeview ya la maneja, pero se fuerza por si el foco está fuera.
         self.tv_emp.bind("<MouseWheel>",
                          lambda ev: self.tv_emp.yview_scroll(-1 * (ev.delta // 120), "units"))
@@ -315,13 +327,30 @@ class Panel:
         self.lbl_ultima.pack(side="right")
 
     # ─────────────────────── empresas ────────────────────────
+    def _pintar(self, fid: str, ruc: str):
+        """En reposo la fila se pinta según esté incluida o excluida. Durante y después
+        de una revisión manda el color del estado, que es lo que importa en ese momento."""
+        self.tv_emp.set(fid, "rev", "Sí" if self.marcadas[ruc] else "No")
+        if not self.corriendo and self.tv_emp.set(fid, "estado") in ("—", "", "En espera"):
+            self.tv_emp.item(fid, tags=("si" if self.marcadas[ruc] else "no",))
+
     def _clic_empresa(self, ev):
         fid = self.tv_emp.identify_row(ev.y)
         if not fid or self.corriendo:
             return
+        self._alternar(fid)
+
+    def _alternar_seleccion(self):
+        for fid in self.tv_emp.selection():
+            self._alternar(fid)
+        return "break"
+
+    def _alternar(self, fid: str):
+        if self.corriendo:
+            return
         ruc = self.tv_emp.set(fid, "ruc")
         self.marcadas[ruc] = not self.marcadas.get(ruc, False)
-        self.tv_emp.set(fid, "rev", "Sí" if self.marcadas[ruc] else "No")
+        self._pintar(fid, ruc)
         self._contar()
 
     def _marcar(self, valor: bool):
@@ -329,7 +358,7 @@ class Panel:
             return
         for ruc, fid in self.filas_emp.items():
             self.marcadas[ruc] = valor
-            self.tv_emp.set(fid, "rev", "Sí" if valor else "No")
+            self._pintar(fid, ruc)
         self._contar()
 
     def _contar(self):

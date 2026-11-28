@@ -170,6 +170,24 @@ def _login(page: Page, ruc: str, usuario: str, clave: str, dbg: _Depurador,
     return Resultado("TIMEOUT", f"Login sin respuesta; URL final: {page.url[:90]}")
 
 
+def _bajar_listas(page: Page) -> None:
+    """Desplaza hasta el fondo cualquier panel con barra de desplazamiento.
+    SUNAT carga las tarjetas por tramos: bajando, aparecen las siguientes."""
+    js = """() => {
+      document.querySelectorAll('*').forEach(e => {
+        if (e.scrollHeight > e.clientHeight + 40 && e.clientHeight > 80) {
+          e.scrollTop = e.scrollHeight;
+        }
+      });
+      window.scrollTo(0, document.body.scrollHeight);
+    }"""
+    for fr in page.frames:
+        try:
+            fr.evaluate(js)
+        except Exception:
+            pass
+
+
 def _leer_lista(page: Page, dbg: _Depurador, techo: float) -> Resultado:
     """Lee la lista y la VERIFICA contra el contador de SUNAT.
 
@@ -216,14 +234,30 @@ def _leer_lista(page: Page, dbg: _Depurador, techo: float) -> Resultado:
                 dbg.foto(page, "03_buzon")
                 return Resultado("VACIO", "SUNAT confirma que el buzón está vacío",
                                  esperadas=0, total_sunat=0)
-            if len(items) >= esperadas and estables >= 1:
+            # SUNAT carga las tarjetas por tramos a medida que uno baja, así que exigir
+            # las N del contador es irreal. Para detectar lo NUEVO basta con el tramo de
+            # arriba, que es donde SUNAT pone lo más reciente. Lo que sí es inaceptable
+            # es concluir "vacío": si el contador dice que hay y no leímos ninguna,
+            # seguimos esperando.
+            if items and estables >= 1:
                 dbg.foto(page, "03_buzon")
+                falta = max(0, esperadas - len(items))
                 return Resultado(items=items, esperadas=esperadas, total_sunat=total,
-                                 detalle=f"verificado contra el contador ({esperadas} de {total})")
+                                 detalle=(f"{len(items)} leídas de {total} en el buzón"
+                                          + (f"; {falta} más abajo en la lista" if falta else "")))
         elif shell and RE_VACIO.search(texto) and estables >= 2:
             dbg.foto(page, "03_buzon")
             return Resultado("VACIO", "SUNAT informa que no hay notificaciones",
                              esperadas=0, total_sunat=0)
+        elif shell and items and estables >= 2:
+            # Sin contador a la vista, pero el buzón cargó y hay notificaciones leídas.
+            dbg.foto(page, "03_buzon")
+            return Resultado(items=items, detalle=f"{len(items)} leídas")
+
+        # Si SUNAT dice que hay más de las que tenemos, se baja la lista para que
+        # cargue el siguiente tramo. En la próxima vuelta del bucle se vuelve a extraer.
+        if contador and len(items) < (contador[1] - contador[0] + 1):
+            _bajar_listas(page)
 
     # Se agotó la paciencia sin poder verificar.
     dbg.foto(page, "03_buzon_sin_confirmar")
