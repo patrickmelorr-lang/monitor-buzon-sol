@@ -19,7 +19,7 @@ import config
 
 DESTINO = config.RAIZ / "PORTABLE-CONTADORA"
 DEL_ROBOT = ["config.py", "credenciales.py", "registro.py", "reglas.py", "robot.py",
-             "sunat.py", "telegram.py", "panel.py", "cofre.py", "red.py",
+             "sunat.py", "telegram.py", "panel.py", "cofre.py", "red.py", "almacen.py",
              "instalar_tarea.ps1", "abrir-panel.bat"]
 RECURSOS = ["logo-panel.png", "logo-medio.png", "app.ico"]       # identidad visual del panel
 PAQUETES = "playwright openpyxl keyring cryptography ttkbootstrap truststore"

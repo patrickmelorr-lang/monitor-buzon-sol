@@ -13,6 +13,7 @@ from datetime import datetime
 
 import openpyxl
 
+import almacen
 import config
 
 PENDIENTES = config.ESTADO_VISTOS.parent / "pendientes.jsonl"
@@ -39,7 +40,21 @@ def leer_empresas(solo_activas: bool = True) -> list[dict]:
 # ---------------- estado anti-duplicados ----------------
 def cargar_estado() -> dict:
     """ids: IDs ya registrados · rucs: RUC con carga inicial hecha ·
-    ultimo: {ruc: último estado} (para avisar fallas solo cuando cambian) · latido: fecha del último aviso diario."""
+    ultimo: {ruc: último estado} (para avisar fallas solo cuando cambian) ·
+    latido: fecha del último aviso diario.
+
+    Vive en SQLite (ver almacen.py). La primera vez trae lo que hubiera en el formato
+    anterior; si SQLite no estuviera disponible, se sigue con los archivos de antes para
+    no dejar al monitor sin memoria.
+    """
+    try:
+        with almacen.conectar() as cx:
+            estado = almacen.cargar_estado(cx)
+        if estado["ids"] or estado["rucs"]:
+            return estado
+    except Exception as e:                                 # noqa: BLE001
+        print(f"[registro] SQLite no disponible ({e}); uso el registro anterior", flush=True)
+
     if config.ESTADO_VISTOS.exists():
         d = json.loads(config.ESTADO_VISTOS.read_text(encoding="utf-8"))
         return {"ids": set(d["ids"]), "rucs": set(d["rucs"]),
@@ -52,6 +67,12 @@ def cargar_estado() -> dict:
 
 
 def guardar_estado(estado: dict) -> None:
+    try:
+        with almacen.conectar() as cx:
+            almacen.guardar_estado(cx, estado)
+    except Exception as e:                                 # noqa: BLE001
+        print(f"[registro] no pude escribir en SQLite ({e})", flush=True)
+    # Copia en el formato anterior: respaldo legible y vuelta atrás si hiciera falta.
     config.ESTADO_VISTOS.parent.mkdir(parents=True, exist_ok=True)
     tmp = config.ESTADO_VISTOS.with_suffix(".tmp")
     datos = {k: sorted(v) if isinstance(v, set) else v for k, v in estado.items()}
@@ -96,6 +117,22 @@ def ultima_por_ruc() -> dict[str, dict]:
 
 # ---------------- Excel ----------------
 def fila_notificacion(n: dict, empresa: dict, alertada: bool) -> list:
+    """Anota la notificación en el almacén y devuelve además su fila para el Excel.
+
+    La verdad vive en SQLite; el Excel es la vista para la persona. Por eso la escritura
+    en la base ocurre AQUÍ, en el instante en que se confirma, y no al final de la vuelta:
+    si el proceso muriera a mitad, lo ya avisado queda registrado."""
+    try:
+        with almacen.conectar() as cx:
+            almacen.anotar_notificacion(
+                cx, n, empresa, alertada,
+                "carga inicial (sin alerta)" if n.get("silenciosa") else None)
+    except Exception as e:                                 # noqa: BLE001
+        print(f"[registro] no pude anotar en SQLite ({e})", flush=True)
+    return _fila_excel(n, empresa, alertada)
+
+
+def _fila_excel(n: dict, empresa: dict, alertada: bool) -> list:
     ahora = datetime.now()
     try:
         fecha = datetime.strptime(n["fecha_txt"], "%d/%m/%Y %H:%M:%S")

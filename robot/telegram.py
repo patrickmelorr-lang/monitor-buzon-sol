@@ -98,6 +98,18 @@ def mensaje_resumen(fecha: str, filas: list[dict]) -> str:
     return cab + "\n\n" + cuerpo + pie
 
 
+def mensaje_corte(seguidas: int, pendientes: list[str]) -> str:
+    """Un solo aviso cuando se corta la vuelta, en vez de uno por empresa."""
+    e = html.escape
+    faltan = (f"\nQuedaron sin revisar: {e(', '.join(pendientes[:8]))}"
+              + (f" y {len(pendientes) - 8} más" if len(pendientes) > 8 else "")) if pendientes else ""
+    return ("🛑 <b>Revisión interrumpida</b>\n"
+            f"{seguidas} empresas seguidas no se pudieron leer, así que el problema parece "
+            f"estar en SUNAT o en la conexión, no en una empresa concreta.{faltan}\n\n"
+            "<i>No se revisó el resto para no insistir mientras el portal falla. "
+            "La próxima revisión lo reintenta todo desde el principio.</i>")
+
+
 def mensaje_latido(empresas: list[dict], ultimo: dict) -> str:
     lineas = []
     for emp in empresas:

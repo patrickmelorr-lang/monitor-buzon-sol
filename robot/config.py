@@ -44,4 +44,7 @@ PAUSA_ENTRE_EMPRESAS_S = 20                             # no golpear a SUNAT con
 # con más paciencia (x1, x2, x3). Casi siempre es que la página tardó más de lo previsto.
 MAX_INTENTOS = 2
 PAUSA_REINTENTO_S = 5
+# Corte de circuito: tras N empresas seguidas con falla de transporte, se abandona la
+# vuelta y se manda UN solo aviso. Evita 11 mensajes idénticos cuando SUNAT está caído.
+CORTE_CIRCUITO = 3
 HORA_LATIDO = 8                                         # resumen diario "sigo vivo" desde las 08:00

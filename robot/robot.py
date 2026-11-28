@@ -31,6 +31,9 @@ import telegram
 AVISAR_FALLA = {"LOGIN_FALLIDO", "CAPTCHA", "CAMBIO_PAGINA", "ERROR", "SIN_CONFIRMAR"}
 # Estados que mejoran con más paciencia: vale la pena reintentar en el acto.
 REINTENTAR = {"SIN_CONFIRMAR", "TIMEOUT", "CAMBIO_PAGINA", "ERROR"}
+# Fallas que apuntan a SUNAT o a la red, no a una empresa en particular. Si se repiten,
+# el problema es general y no tiene sentido seguir castigando al portal.
+FALLA_TRANSPORTE = {"SIN_CONFIRMAR", "TIMEOUT", "CAMBIO_PAGINA", "ERROR"}
 
 
 def _prog(*campos) -> None:
@@ -196,9 +199,53 @@ def leer_con_reintentos(pw, a, emp: dict, cred: tuple) -> sunat.Resultado:
     return ultimo
 
 
+def _revisar_una(pw, a, emp, estado, filas_notif, filas_log, revisiones, resumen) -> sunat.Resultado:
+    """Revisa una empresa y deja registrado todo lo que se sepa de ella."""
+    primera = emp["ruc"] not in estado["rucs"]            # ¿es su 1ª revisión? (antes de procesar)
+    cred = credenciales.obtener_sol(emp["ruc"])
+    if not cred:
+        res = sunat.Resultado("LOGIN_FALLIDO", "Sin credencial en el Administrador de Windows")
+    else:
+        res = leer_con_reintentos(pw, a, emp, cred)
+
+    # Las notificaciones leídas son reales aunque la lectura esté incompleta, así que se
+    # registran igual; lo que NO se hace es dar por cerrada la carga inicial de un RUC
+    # cuyo primer vistazo no pudo verificarse.
+    nuevas = procesar(emp, res, estado, a.silencioso, filas_notif, res.confiable) \
+        if res.items or res.confiable else 0
+    resumen[:] = [r for r in resumen if r["alias"] != emp["alias"]]   # la 2ª vuelta reemplaza
+    resumen.append({"alias": emp["alias"], "estado": res.estado, "total": len(res.items),
+                    "nuevas": nuevas, "primera": primera, "esperadas": res.esperadas,
+                    "total_sunat": res.total_sunat})
+    print(f"   {res.estado} · {len(res.items)} en lista · {nuevas} nuevas · "
+          f"{res.segundos}s {res.detalle}", flush=True)
+    _prog("FIN_EMPRESA", emp["alias"], res.estado, len(res.items), nuevas,
+          res.segundos, res.intentos, res.total_sunat if res.total_sunat is not None else "",
+          res.detalle)
+    ahora = datetime.now()
+    filas_log.append([ahora, emp["ruc"], emp["alias"], res.estado, len(res.items), nuevas,
+                      res.segundos, f"{res.detalle} (intentos: {res.intentos})"])
+    revisiones[emp["ruc"]] = (ahora, res.estado if not res.confiable
+                              else f"{res.estado} · {nuevas} nuevas")
+    # Con revisiones cada 30 min, una falla que persiste avisaría 48 veces al día:
+    # se avisa solo cuando el estado CAMBIA, y otra vez cuando se recupera.
+    previo = estado["ultimo"].get(emp["ruc"], "OK")
+    if not res.confiable:
+        if res.estado in AVISAR_FALLA and res.estado != previo and not a.silencioso:
+            telegram.enviar(telegram.mensaje_falla(emp, res.estado, res.detalle))
+    elif previo in AVISAR_FALLA and not a.silencioso:
+        telegram.enviar(telegram.mensaje_recuperado(emp))
+    estado["ultimo"][emp["ruc"]] = res.estado
+    registro.guardar_estado(estado)
+    return res
+
+
 def revisar_todas(a, empresas, estado, filas_notif, filas_log, revisiones) -> bool:
     hubo_falla = False
     resumen = []                                          # una línea por empresa, para el Telegram de cierre
+    diferidas: list[dict] = []                            # fallas de transporte: se reintentan al final
+    seguidas = 0                                          # fallas de transporte consecutivas
+    cortado = False
     _prog("INICIO", len(empresas))
     with sync_playwright() as pw:
         for i, emp in enumerate(empresas):
@@ -209,42 +256,39 @@ def revisar_todas(a, empresas, estado, filas_notif, filas_log, revisiones) -> bo
                 time.sleep(config.PAUSA_ENTRE_EMPRESAS_S)
             print(f"-> [{i + 1}/{len(empresas)}] {emp['alias']} ({emp['ruc']})", flush=True)
             _prog("EMPRESA", emp["alias"], emp["ruc"], i + 1, len(empresas))
-            primera = emp["ruc"] not in estado["rucs"]    # ¿es su 1ª revisión? (antes de procesar)
-            cred = credenciales.obtener_sol(emp["ruc"])
-            if not cred:
-                res = sunat.Resultado("LOGIN_FALLIDO", "Sin credencial en el Administrador de Windows")
-            else:
-                res = leer_con_reintentos(pw, a, emp, cred)
-
-            # Las notificaciones leídas son reales aunque la lectura esté incompleta,
-            # así que se registran igual; lo que NO se hace es dar por cerrada la carga
-            # inicial de un RUC cuyo primer vistazo no pudo verificarse.
-            nuevas = procesar(emp, res, estado, a.silencioso, filas_notif, res.confiable) \
-                if res.items or res.confiable else 0
-            resumen.append({"alias": emp["alias"], "estado": res.estado, "total": len(res.items),
-                            "nuevas": nuevas, "primera": primera, "esperadas": res.esperadas,
-                            "total_sunat": res.total_sunat})
-            print(f"   {res.estado} · {len(res.items)} en lista · {nuevas} nuevas · "
-                  f"{res.segundos}s {res.detalle}", flush=True)
-            _prog("FIN_EMPRESA", emp["alias"], res.estado, len(res.items), nuevas,
-                  res.segundos, res.intentos, res.total_sunat if res.total_sunat is not None else "",
-                  res.detalle)
-            ahora = datetime.now()
-            filas_log.append([ahora, emp["ruc"], emp["alias"], res.estado, len(res.items), nuevas,
-                              res.segundos, f"{res.detalle} (intentos: {res.intentos})"])
-            revisiones[emp["ruc"]] = (ahora, res.estado if not res.confiable
-                                      else f"{res.estado} · {nuevas} nuevas")
-            # Con revisiones cada 30 min, una falla que persiste avisaría 48 veces al día:
-            # se avisa solo cuando el estado CAMBIA, y otra vez cuando se recupera.
-            previo = estado["ultimo"].get(emp["ruc"], "OK")
+            res = _revisar_una(pw, a, emp, estado, filas_notif, filas_log, revisiones, resumen)
             if not res.confiable:
                 hubo_falla = True
-                if res.estado in AVISAR_FALLA and res.estado != previo and not a.silencioso:
-                    telegram.enviar(telegram.mensaje_falla(emp, res.estado, res.detalle))
-            elif previo in AVISAR_FALLA and not a.silencioso:
-                telegram.enviar(telegram.mensaje_recuperado(emp))
-            estado["ultimo"][emp["ruc"]] = res.estado
-            registro.guardar_estado(estado)
+
+            # Corte de circuito: si SUNAT deja de responder, seguir con las 11 solo
+            # multiplica el castigo y llena Telegram. Se corta la vuelta y se avisa UNA vez.
+            if res.estado in FALLA_TRANSPORTE:
+                seguidas += 1
+                diferidas.append(emp)
+                if seguidas >= config.CORTE_CIRCUITO:
+                    cortado = True
+                    faltan = [e["alias"] for e in empresas[i + 1:]]
+                    print(f"   CORTE: {seguidas} fallas seguidas. Dejo la vuelta aquí.", flush=True)
+                    _prog("CORTE", seguidas, len(faltan))
+                    if not a.silencioso:
+                        telegram.enviar(telegram.mensaje_corte(seguidas, faltan))
+                    break
+            else:
+                seguidas = 0
+
+        # Reintento diferido: al final de la vuelta, las que fallaron por transporte
+        # tuvieron minutos para recuperarse. No se reintenta si el circuito se cortó:
+        # SUNAT sigue caído y reintentar solo empeora las cosas.
+        if diferidas and not cortado:
+            print(f"\n== reintento diferido de {len(diferidas)} empresa(s) ==", flush=True)
+            _prog("DIFERIDO", len(diferidas))
+            for emp in diferidas:
+                time.sleep(config.PAUSA_ENTRE_EMPRESAS_S)
+                print(f"-> (diferida) {emp['alias']}", flush=True)
+                _prog("EMPRESA", emp["alias"], emp["ruc"], "+", len(diferidas))
+                if _revisar_una(pw, a, emp, estado, filas_notif, filas_log,
+                                revisiones, resumen).confiable:
+                    print("   recuperada en el reintento diferido", flush=True)
 
     # Resumen de la vuelta: TODAS las empresas en un solo mensaje. Es lo que la contadora
     # mira en Telegram para saber que el robot trabajó y qué empresa tiene algo que revisar.
