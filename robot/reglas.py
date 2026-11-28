@@ -20,8 +20,11 @@ PRIORIDAD_POR_ETIQUETA = {
 }
 
 # Palabras del asunto que por sí solas indican urgencia (embargo, cobranza, multas...)
-PALABRAS_URGENTES = ("coactiva", "embargo", "retención a terceros", "multa",
-                     "determinación", "orden de pago", "requerimiento", "fiscalización")
+# Palabras del asunto que por sí solas indican urgencia: cobranza en marcha, deuda
+# determinada o un plazo que ya corre. Se escriben sin tildes (ver _sin_tildes).
+PALABRAS_URGENTES = ("coactiva", "embargo", "retencion a terceros", "multa",
+                     "determinacion", "orden de pago", "requerimiento", "fiscalizacion",
+                     "ingreso como recaudacion", "perdida de fraccionamiento")
 
 
 def tipo_y_numero(asunto: str) -> tuple[str, str]:
@@ -31,12 +34,35 @@ def tipo_y_numero(asunto: str) -> tuple[str, str]:
     return m.group("tipo").strip(" -"), m.group("num")
 
 
-def prioridad(etiqueta: str, asunto: str) -> str:
-    """Devuelve "ALTA", "MEDIA" o "BAJA" para una notificación.
+ORDEN = {"ALTA": 3, "MEDIA": 2, "BAJA": 1}
 
-    etiqueta: texto de la etiqueta de color de SUNAT, en MAYÚSCULAS (puede venir vacío "").
-    asunto:   texto completo del asunto, p. ej.
-              "Notificación Resolución Coactiva Retención a Terceros N° 0300071919581"
+
+def prioridad(etiqueta: str, asunto: str) -> str:
+    """Urgencia de una notificación: "ALTA", "MEDIA" o "BAJA".
+
+    etiqueta: etiqueta de color de SUNAT, en MAYÚSCULAS (puede venir vacía).
+    asunto:   texto completo, p. ej. "Notificación Resolución Coactiva Retención a
+              Terceros N° 0300071919581".
+
+    Se consultan las dos fuentes y **gana la más urgente**. La etiqueta es fiable pero
+    gruesa; el asunto es específico. Un documento de cobranza mal etiquetado seguiría
+    siendo urgente, así que ninguna fuente puede rebajar a la otra.
+
+    Ante la duda, MEDIA y nunca BAJA: subestimar una notificación cuesta mucho más que
+    mirar de más una que no era urgente.
     """
-    # TODO(human): decidir cómo combinar etiqueta y asunto.
-    return "MEDIA"   # provisional: reemplazar por tu regla
+    por_etiqueta = PRIORIDAD_POR_ETIQUETA.get((etiqueta or "").strip().upper())
+    texto = _sin_tildes((asunto or "").lower())
+    por_asunto = "ALTA" if any(p in texto for p in PALABRAS_URGENTES) else None
+
+    candidatas = [p for p in (por_etiqueta, por_asunto) if p]
+    if not candidatas:
+        return "MEDIA"
+    return max(candidatas, key=lambda p: ORDEN[p])
+
+
+def _sin_tildes(t: str) -> str:
+    """Compara sin depender de tildes: SUNAT escribe a veces 'determinacion'."""
+    for a, b in (("á", "a"), ("é", "e"), ("í", "i"), ("ó", "o"), ("ú", "u")):
+        t = t.replace(a, b)
+    return t

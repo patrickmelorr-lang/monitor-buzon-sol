@@ -9,6 +9,7 @@ NUNCA subir este paquete a GitHub ni enviarlo por correo junto con la contraseñ
 """
 
 from __future__ import annotations
+import os
 import shutil
 import sys
 import zipfile
@@ -18,8 +19,10 @@ import config
 
 DESTINO = config.RAIZ / "PORTABLE-CONTADORA"
 DEL_ROBOT = ["config.py", "credenciales.py", "registro.py", "reglas.py", "robot.py",
-             "sunat.py", "telegram.py", "panel.py", "cofre.py",
+             "sunat.py", "telegram.py", "panel.py", "cofre.py", "red.py",
              "instalar_tarea.ps1", "abrir-panel.bat"]
+RECURSOS = ["logo-panel.png", "logo-medio.png", "app.ico"]       # identidad visual del panel
+PAQUETES = "playwright openpyxl keyring cryptography ttkbootstrap truststore"
 
 INSTALAR_BAT = r"""@echo off
 chcp 65001 >nul
@@ -80,6 +83,15 @@ echo [1/4] Python %PYVER% encontrado.
 %PYEXE% -c "import sys; sys.exit(0 if sys.version_info>=(3,10) else 1)" >nul 2>&1
 if errorlevel 1 echo      Aviso: con Python %PYVER% funciona, pero se recomienda 3.10 o superior.
 
+rem El Excel de registro solo se copia si NO existe. Al reinstalar una version nueva,
+rem el historial de notificaciones que ya tenga este equipo se conserva intacto.
+if not exist "%~dp0REGISTRO-NOTIFICACIONES-SUNAT.xlsx" (
+  copy /y "%~dp0plantilla\REGISTRO-NOTIFICACIONES-SUNAT.xlsx" "%~dp0" >nul
+  echo      Registro nuevo creado.
+) else (
+  echo      Se conserva el registro de notificaciones ya existente.
+)
+
 rem -E hace que Python ignore TODAS las variables PYTHON* del sistema. Es el seguro
 rem definitivo contra un Python ajeno impuesto por otro programa.
 echo [2/5] Creando entorno aislado propio...
@@ -93,17 +105,25 @@ set VPY="%~dp0venv\Scripts\python.exe"
 
 echo [3/5] Instalando componentes (puede tardar unos minutos)...
 %VPY% -E -m pip install --quiet --upgrade pip
-%VPY% -E -m pip install --quiet playwright openpyxl keyring cryptography
+%VPY% -E -m pip install --quiet playwright openpyxl keyring cryptography ttkbootstrap truststore
 if errorlevel 1 ( echo [X] Fallo la instalacion de componentes. & pause & exit /b 1 )
 
 echo [4/5] Preparando el navegador...
 %VPY% -E -m playwright install chromium
 
-echo [5/5] Abriendo el cofre de claves...
-echo      Te pedira la CONTRASENA MAESTRA (te la dio el area de Tecnologia).
+echo [5/5] Revisando las claves...
 cd /d "%~dp0robot"
-%VPY% -E cofre.py importar
-if errorlevel 1 ( echo [X] No se pudieron cargar las claves. & pause & exit /b 1 )
+rem Si las claves ya estan en el Administrador de Credenciales de esta cuenta (por
+rem ejemplo al reinstalar una version nueva), no tiene sentido volver a pedir la
+rem contrasena maestra: se omite el paso.
+%VPY% -E -c "import sys,credenciales,registro; e=registro.leer_empresas(solo_activas=False); sys.exit(0 if e and all(credenciales.obtener_sol(x['ruc']) for x in e) and credenciales.obtener_telegram() else 1)" >nul 2>&1
+if errorlevel 1 (
+  echo      Te pedira la CONTRASENA MAESTRA (te la dio el area de Tecnologia).
+  %VPY% -E cofre.py importar
+  if errorlevel 1 ( echo [X] No se pudieron cargar las claves. & pause & exit /b 1 )
+) else (
+  echo      Las claves ya estaban cargadas en este equipo. No hace falta la contrasena.
+)
 
 echo.
 echo ==========================================================
@@ -175,15 +195,43 @@ Es normal y no rompe nada. SUNAT a veces va lento o pide una verificación.
 """
 
 
+EXCLUIR = {"venv", "__pycache__", "data", "logs"}       # nunca van al paquete ni al ZIP
+
+
+def _borrar(ruta: Path) -> None:
+    """Borra la carpeta aunque contenga archivos de solo lectura (los .pyd de un venv
+    quedan así y hacen fallar el borrado normal en Windows)."""
+    import stat
+
+    def forzar(func, p, _exc):
+        try:
+            os.chmod(p, stat.S_IWRITE)
+            func(p)
+        except Exception:
+            pass
+
+    shutil.rmtree(ruta, onexc=forzar)
+    if ruta.exists():
+        # Windows retiene un rato los .pyd y .exe que estuvieron cargados, y Python no
+        # logra borrarlos; "rmdir /s /q" del propio sistema sí puede.
+        import subprocess
+        subprocess.run(["cmd", "/c", "rmdir", "/s", "/q", str(ruta)], capture_output=True)
+    if ruta.exists():
+        raise SystemExit(
+            f"No pude borrar {ruta.name}: hay archivos en uso.\n"
+            "Cierra el panel y cualquier ventana de Chrome del monitor, y repite.")
+
+
 def main() -> int:
     cifrado = config.ROBOT / "credenciales.cifradas"
     if not cifrado.exists():
         print("Falta el cofre de claves. Corre primero:\n   python cofre.py exportar")
         return 1
 
-    if DESTINO.exists():
-        shutil.rmtree(DESTINO)
-    (DESTINO / "robot").mkdir(parents=True)
+    # No se borra la carpeta entera: puede tener un entorno 'venv' en uso (Windows
+    # bloquea sus .pyd mientras un panel está abierto) o datos propios del equipo.
+    # Se reemplaza solo lo que este paquete aporta; venv, data y logs quedan intactos.
+    (DESTINO / "robot").mkdir(parents=True, exist_ok=True)
 
     faltan = [n for n in DEL_ROBOT if not (config.ROBOT / n).exists()]
     if faltan:
@@ -191,8 +239,19 @@ def main() -> int:
         return 1
     for nombre in DEL_ROBOT:
         shutil.copy2(config.ROBOT / nombre, DESTINO / "robot" / nombre)
+    (DESTINO / "robot" / "recursos").mkdir(exist_ok=True)
+    for nombre in RECURSOS:
+        origen = config.ROBOT / "recursos" / nombre
+        if origen.exists():
+            shutil.copy2(origen, DESTINO / "robot" / "recursos" / nombre)
+        else:
+            print(f"AVISO: falta el recurso {nombre}; el panel se vera sin logotipo.")
     shutil.copy2(cifrado, DESTINO / "robot" / "credenciales.cifradas")
-    shutil.copy2(config.EXCEL_REGISTRO, DESTINO / config.EXCEL_REGISTRO.name)
+    # El Excel viaja como PLANTILLA, no suelto: al reinstalar una version nueva no debe
+    # pisar el registro que la contadora ya tenga en su equipo. INSTALAR.bat solo lo copia
+    # si todavia no existe.
+    (DESTINO / "plantilla").mkdir(exist_ok=True)
+    shutil.copy2(config.EXCEL_REGISTRO, DESTINO / "plantilla" / config.EXCEL_REGISTRO.name)
 
     (DESTINO / "INSTALAR.bat").write_text(INSTALAR_BAT, encoding="utf-8")
     (DESTINO / "abrir-monitor.bat").write_text(ABRIR_BAT, encoding="utf-8")
@@ -209,7 +268,7 @@ def main() -> int:
     zip_path = config.RAIZ / "PORTABLE-CONTADORA.zip"
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
         for f in DESTINO.rglob("*"):
-            if f.is_file():
+            if f.is_file() and not EXCLUIR & set(f.relative_to(DESTINO).parts):
                 z.write(f, f.relative_to(DESTINO.parent))
 
     n = sum(1 for f in DESTINO.rglob("*") if f.is_file())
