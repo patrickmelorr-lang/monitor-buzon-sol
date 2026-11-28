@@ -111,14 +111,17 @@ def _texto_frames(page: Page) -> str:
 
 def _leer_contador(texto: str) -> tuple[int, int, int] | None:
     """Devuelve (desde, hasta, total) del contador del buzón, o None si no está."""
-    mejor = None
     for m in RE_CONTADOR.finditer(texto):
         desde, hasta, total = (int(g) for g in m.groups())
-        # desde puede ser 0 cuando el buzón está vacío ("0-0 de 0").
-        if desde >= 0 and hasta >= desde and total >= hasta:
-            mejor = (desde, hasta, total)
-            break
-    return mejor
+        # Buzón vacío: SUNAT escribe "1-0 de 0", donde el "hasta" (0) es MENOR que el
+        # "desde" (1). Se reconoce por el total en cero, antes de cualquier otra
+        # comprobación; exigir hasta >= desde descartaba este contador y dejaba al robot
+        # reintentando sin fin en las empresas sin notificaciones.
+        if total == 0:
+            return (0, 0, 0)
+        if 0 <= desde <= hasta <= total:
+            return (desde, hasta, total)
+    return None
 
 
 def _visible(page: Page, selector: str) -> bool:
