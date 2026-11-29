@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS notificaciones (
     numero      TEXT,
     etiqueta    TEXT,
     prioridad   TEXT,
-    avisada     INTEGER NOT NULL DEFAULT 0,
+    avisada     INTEGER NOT NULL DEFAULT 0,   -- Telegram confirmó la entrega
+    silenciosa  INTEGER NOT NULL DEFAULT 0,   -- carga inicial: no se avisa a propósito
     fecha_aviso TEXT,
     estado      TEXT NOT NULL DEFAULT 'PENDIENTE',
     observacion TEXT
@@ -115,7 +116,12 @@ def _migrar_desde_json(cx: sqlite3.Connection) -> None:
 
 # ─────────────────────────── estado ───────────────────────────
 def cargar_estado(cx: sqlite3.Connection) -> dict:
-    ids = {r["id"] for r in cx.execute("SELECT id FROM notificaciones")}
+    # "Ya vista" NO es lo mismo que "ya registrada". Una notificación anotada pero cuyo
+    # aviso no llegó a Telegram debe volver a intentarse en la próxima vuelta, así que
+    # no entra aquí. Solo cuentan las avisadas y las de la carga inicial (silenciosas
+    # a propósito, para no inundar al dar de alta una empresa).
+    ids = {r["id"] for r in cx.execute(
+        "SELECT id FROM notificaciones WHERE avisada = 1 OR silenciosa = 1")}
     rucs = {r["ruc"] for r in cx.execute("SELECT ruc FROM empresas WHERE inicial_hecha=1")}
     ultimo = {r["ruc"]: r["ultimo_estado"]
               for r in cx.execute("SELECT ruc, ultimo_estado FROM empresas "
@@ -146,15 +152,40 @@ def guardar_estado(cx: sqlite3.Connection, estado: dict) -> None:
 # ───────────────────── notificaciones ─────────────────────
 def anotar_notificacion(cx: sqlite3.Connection, n: dict, empresa: dict, avisada: bool,
                         observacion: str | None = None) -> None:
+    """Deja constancia de la notificación apenas se lee.
+
+    `avisada` queda en 0 hasta que Telegram confirme: así, si el aviso no sale, la
+    próxima vuelta la vuelve a considerar nueva en vez de darla por comunicada."""
     ahora = datetime.now().isoformat(timespec="seconds")
+    silenciosa = 1 if n.get("silenciosa") else 0
     cx.execute(
         "INSERT OR IGNORE INTO notificaciones(id, ruc, alias, buzon, deposito, detectada, "
-        "asunto, tipo, numero, etiqueta, prioridad, avisada, fecha_aviso, estado, observacion) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDIENTE',?)",
+        "asunto, tipo, numero, etiqueta, prioridad, avisada, silenciosa, fecha_aviso, "
+        "estado, observacion) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'PENDIENTE',?)",
         (n["id"], empresa["ruc"], empresa.get("alias"), n.get("buzon"), n.get("fecha_txt"),
          ahora, n["asunto"], n.get("tipo"), n.get("numero"), n.get("etiqueta"),
-         n.get("prioridad"), 1 if avisada else 0, ahora if avisada else None, observacion))
+         n.get("prioridad"), 1 if avisada else 0, silenciosa, ahora if avisada else None,
+         observacion))
     cx.commit()
+
+
+def marcar_avisadas(cx: sqlite3.Connection, ids: list[str]) -> int:
+    """Se llama SOLO cuando Telegram confirmó el mensaje de la vuelta."""
+    if not ids:
+        return 0
+    ahora = datetime.now().isoformat(timespec="seconds")
+    cur = cx.execute(
+        f"UPDATE notificaciones SET avisada = 1, fecha_aviso = ? "
+        f"WHERE id IN ({','.join('?' * len(ids))}) AND avisada = 0", [ahora, *ids])
+    cx.commit()
+    return cur.rowcount
+
+
+def pendientes_de_aviso(cx: sqlite3.Connection) -> list[dict]:
+    """Notificaciones registradas cuyo aviso aún no se confirmó."""
+    return [dict(f) for f in cx.execute(
+        "SELECT * FROM notificaciones WHERE avisada = 0 AND silenciosa = 0 "
+        "ORDER BY COALESCE(deposito, detectada)")]
 
 
 def anotar_revision(cx: sqlite3.Connection, fila: list) -> None:

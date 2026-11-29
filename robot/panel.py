@@ -72,6 +72,7 @@ class Panel:
         self.after_auto = None
         self.filas_emp: dict[str, str] = {}      # ruc -> id de fila en la tabla
         self.marcadas: dict[str, bool] = {}
+        self.abiertas: set[str] = set()          # sesiones abiertas para revisar a mano
         self.total_paso = 0
         self.hecho_paso = 0
         self.imagenes: list = []                 # evita que el recolector borre los PNG
@@ -175,18 +176,20 @@ class Panel:
                   command=lambda: self._marcar(True)).pack(side="left")
         tb.Button(sup, text="Desmarcar todas", bootstyle="secondary-outline", width=16,
                   command=lambda: self._marcar(False)).pack(side="left", padx=6)
-        tb.Label(sup, text="Haga clic en una empresa para incluirla o excluirla de la revisión.",
+        tb.Label(sup, text="Clic en una empresa para incluirla o excluirla.  ·  "
+                           "Clic en «Abrir» para entrar a su buzón sin teclear la clave.",
                  bootstyle="secondary").pack(side="left", padx=14)
         self.lbl_marcadas = tb.Label(sup, text="", bootstyle="primary")
         self.lbl_marcadas.pack(side="right")
 
-        cols = ("rev", "empresa", "ruc", "estado", "lista", "nuevas", "ultima")
+        cols = ("rev", "empresa", "ruc", "estado", "lista", "nuevas", "ultima", "abrir")
         self.tv_emp = tb.Treeview(p, columns=cols, show="headings", bootstyle="primary")
         for c, t, w, a in [
             ("rev", "Revisar", 70, "center"), ("empresa", "Empresa", 150, "w"),
             ("ruc", "RUC", 110, "center"), ("estado", "Estado", 190, "w"),
             ("lista", "En buzón", 85, "center"), ("nuevas", "Nuevas", 75, "center"),
-            ("ultima", "Última revisión", 150, "center"),
+            ("ultima", "Última revisión", 140, "center"),
+            ("abrir", "Abrir SUNAT", 110, "center"),
         ]:
             self.tv_emp.heading(c, text=t)
             self.tv_emp.column(c, width=w, anchor=a, stretch=(c == "estado"))
@@ -209,7 +212,7 @@ class Panel:
             activa = str(e.get("monitorear", "")).upper() in ("SÍ", "SI")
             self.marcadas[e["ruc"]] = activa
             fid = self.tv_emp.insert("", "end", tags=("si" if activa else "no",), values=(
-                "Sí" if activa else "No", e["alias"], e["ruc"], "—", "", "", "—"))
+                "Sí" if activa else "No", e["alias"], e["ruc"], "—", "", "", "—", "Abrir"))
             self.filas_emp[e["ruc"]] = fid
         self.tv_emp.bind("<Button-1>", self._clic_empresa)
         self._contar()
@@ -336,9 +339,50 @@ class Panel:
 
     def _clic_empresa(self, ev):
         fid = self.tv_emp.identify_row(ev.y)
-        if not fid or self.corriendo:
+        if not fid:
+            return
+        # La última columna abre SUNAT; el resto de la fila alterna si se revisa.
+        if self.tv_emp.identify_column(ev.x) == f"#{len(self.tv_emp['columns'])}":
+            self.abrir_sunat(fid)
+            return
+        if self.corriendo:
             return
         self._alternar(fid)
+
+    def abrir_sunat(self, fid: str):
+        """Abre el buzón de esa empresa y deja la ventana abierta para revisar a mano.
+
+        No es una revisión: no registra nada ni toma el candado, así que el monitor
+        puede seguir trabajando mientras ella mira."""
+        ruc = self.tv_emp.set(fid, "ruc")
+        alias = self.tv_emp.set(fid, "empresa")
+        if ruc in self.abiertas:
+            messagebox.showinfo("Ya está abierta",
+                                f"La sesión de {alias} ya se está abriendo o está abierta.\n"
+                                "Busque la ventana de Chrome.")
+            return
+        self.abiertas.add(ruc)
+        self.tv_emp.set(fid, "abrir", "abriendo…")
+        self.lbl_estado.configure(text=f"Abriendo SUNAT en {alias}. No cierre Chrome hasta terminar.")
+        self._log(f"Abriendo sesión de {alias} para revisión manual…")
+
+        def hilo():
+            try:
+                r = subprocess.run([PY, "-u", str(ROBOT / "robot.py"), "--abrir", "--ruc", ruc],
+                                   cwd=str(ROBOT), capture_output=True, text=True,
+                                   encoding="utf-8", errors="replace", env=ENTORNO,
+                                   creationflags=SIN_VENTANA)
+                self.cola.put(("linea", (r.stdout or r.stderr).strip()))
+            finally:
+                self.cola.put(("cerrada", (ruc, alias)))
+        threading.Thread(target=hilo, daemon=True).start()
+
+    def _sesion_cerrada(self, ruc: str, alias: str):
+        self.abiertas.discard(ruc)
+        fid = self.filas_emp.get(ruc)
+        if fid:
+            self.tv_emp.set(fid, "abrir", "Abrir")
+        self.lbl_estado.configure(text=f"Sesión de {alias} cerrada.")
 
     def _alternar_seleccion(self):
         for fid in self.tv_emp.selection():
@@ -439,7 +483,11 @@ class Panel:
         elif tipo == "FIN_EMPRESA":
             self._fin_empresa(campos)
         elif tipo == "NOTIF":
-            self.lbl_estado.configure(text=f"{campos[1]}: {campos[3]} {campos[4]}")
+            self.lbl_estado.configure(text=f"{campos[1]}: notificación nueva registrada")
+        elif tipo == "ABIERTA":
+            fid = self._fila_por_alias(campos[1])
+            if fid:
+                self.tv_emp.set(fid, "abrir", "abierta" if campos[2] == "OK" else "Abrir")
 
     def _fila_por_alias(self, alias: str) -> str | None:
         for fid in self.filas_emp.values():
@@ -635,6 +683,8 @@ class Panel:
                     self.lbl_tg2.configure(text=msg)
                 elif tipo == "tgmsg":
                     self.lbl_tg2.configure(text=dato)
+                elif tipo == "cerrada":
+                    self._sesion_cerrada(*dato)
         except queue.Empty:
             pass
         self.raiz.after(150, self._bombear)

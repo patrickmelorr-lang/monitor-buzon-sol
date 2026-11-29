@@ -56,6 +56,37 @@ def mensaje_recuperado(empresa: dict) -> str:
     return f"✅ <b>{html.escape(empresa['alias'])}</b> vuelve a revisarse con normalidad."
 
 
+def mensaje_vuelta(fecha: str, filas: list[dict]) -> str:
+    """El único mensaje de cada revisión.
+
+    La contadora solo necesita saber UNA cosa: si hay algo nuevo y en qué empresa. El
+    detalle (número de resolución, etiqueta, buzón) lo ve en SUNAT, que es la fuente
+    oficial; repetirlo aquí alarga el mensaje y hace que se deje de leer.
+    """
+    e = html.escape
+    nuevas = [(f["alias"], f["nuevas"]) for f in filas
+              if f["estado"] in ("OK", "VACIO") and not f["primera"] and f["nuevas"] > 0]
+    fallas = [f["alias"] for f in filas if f["estado"] not in ("OK", "VACIO")]
+    primeras = [f["alias"] for f in filas if f["primera"]]
+    total = sum(n for _, n in nuevas)
+
+    if total:
+        plural = "NOTIFICACIONES NUEVAS" if total > 1 else "NOTIFICACIÓN NUEVA"
+        cuerpo = "   ".join(f"<b>{e(a)}: {n}</b>" for a, n in nuevas)
+        txt = f"🔔 <b>HAY {total} {plural}</b>\n{cuerpo}\n\nRevisar el Buzón SOL."
+    else:
+        revisadas = len(filas) - len(fallas)
+        txt = f"✅ <b>Sin novedades</b> · {e(fecha)}\n{revisadas} empresa(s) revisadas."
+
+    if primeras:
+        txt += (f"\n\n<i>Primera revisión de {len(primeras)} empresa(s): su historial quedó "
+                f"registrado sin avisar.</i>")
+    if fallas:
+        txt += (f"\n\n⚠️ <i>No se pudo revisar: {e(', '.join(fallas))}. "
+                f"Se reintenta en la próxima vuelta.</i>")
+    return txt
+
+
 def mensaje_resumen(fecha: str, filas: list[dict]) -> str:
     """Un solo mensaje con TODAS las empresas revisadas: lo que la contadora mira de un vistazo.
     filas = [{alias, estado, total, nuevas, primera}]. Lo importante (nuevas, errores) va arriba."""

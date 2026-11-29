@@ -80,6 +80,18 @@ def guardar_estado(estado: dict) -> None:
     tmp.replace(config.ESTADO_VISTOS)                      # escritura atómica
 
 
+def marcar_avisadas() -> int:
+    """Da por comunicadas las notificaciones pendientes. Se llama ÚNICAMENTE cuando
+    Telegram confirmó el mensaje de la vuelta."""
+    try:
+        with almacen.conectar() as cx:
+            ids = [n["id"] for n in almacen.pendientes_de_aviso(cx)]
+            return almacen.marcar_avisadas(cx, ids)
+    except Exception as e:                                 # noqa: BLE001
+        print(f"[registro] no pude marcar las avisadas ({e})", flush=True)
+        return 0
+
+
 def leer_notificaciones(limite: int = 300) -> list[dict]:
     """Las notificaciones registradas, de la más reciente a la más antigua.
     Alimenta la tabla del panel para que la contadora vea qué llegó sin entrar a SUNAT."""

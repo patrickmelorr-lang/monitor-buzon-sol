@@ -67,15 +67,12 @@ def procesar(empresa: dict, res: sunat.Resultado, estado: dict, silencioso: bool
         tipo, num = reglas.tipo_y_numero(it["asunto"])
         n = {**it, "id": nid, "tipo": tipo, "numero": num,
              "prioridad": reglas.prioridad(it["etiqueta"], it["asunto"]), "silenciosa": callar}
+        # Ya no se avisa una por una: se registra y, al cerrar la vuelta, sale UN mensaje
+        # con cuántas hay. Solo entonces se dan por avisadas. Las de la carga inicial se
+        # marcan vistas en el acto, porque callarlas es intencional.
         if callar:
-            alertada = False
-        else:
-            print(f"   enviando Telegram: {n['asunto'][:55]}...", flush=True)
-            alertada = telegram.enviar(telegram.mensaje_notificacion(n, empresa))
-            if not alertada:
-                continue                                 # no se marca como vista: se reintenta luego
-        estado["ids"].add(nid)
-        filas.append(registro.fila_notificacion(n, empresa, alertada))
+            estado["ids"].add(nid)
+        filas.append(registro.fila_notificacion(n, empresa, False))
         _prog("NOTIF", empresa["alias"], n["fecha_txt"], n["tipo"] or "Notificación",
               n["numero"], n["prioridad"], "silenciosa" if callar else "avisada", n["asunto"])
         nuevas += 1
@@ -97,6 +94,8 @@ def main() -> int:
     ap.add_argument("--prueba-telegram", action="store_true")
     ap.add_argument("--prueba-ultima", action="store_true",
                     help="manda la notificación más reciente registrada de cada empresa")
+    ap.add_argument("--abrir", action="store_true",
+                    help="abre SUNAT en una empresa y deja la ventana abierta para revisar")
     ap.add_argument("--sin-resumen", action="store_true",
                     help="no mandar el resumen de todas las empresas al final de la vuelta")
     ap.add_argument("--log", action="store_true", help="escribir la salida en logs/robot.log")
@@ -111,6 +110,11 @@ def main() -> int:
     if a.log or sys.stdout is None:
         redirigir_salida()
 
+    if a.abrir:
+        if not a.ruc:
+            print("Indica la empresa: --abrir --ruc <RUC>")
+            return 1
+        return abrir_sesion(a.ruc)
     if a.prueba_ultima:
         return prueba_ultima(a.ruc)
     if a.prueba_telegram:
@@ -143,6 +147,55 @@ def main() -> int:
         registro.guardar_corrida(filas_notif, filas_log, revisiones)
         _soltar_lock()
     return 1 if hubo_falla else 0
+
+
+def abrir_sesion(ruc: str) -> int:
+    """Abre SUNAT en esa empresa y DEJA la ventana abierta para revisar a mano.
+
+    Le ahorra a la contadora buscar la clave y teclear el login. No es una revisión:
+    no registra nada, no avisa y no toma el candado, así que el monitor puede seguir
+    trabajando mientras ella mira.
+    """
+    emp = next((e for e in registro.leer_empresas(solo_activas=False) if e["ruc"] == ruc), None)
+    if not emp:
+        print(f"No encuentro la empresa con RUC {ruc}.")
+        return 1
+    cred = credenciales.obtener_sol(ruc)
+    if not cred:
+        print(f"{emp['alias']}: sin credencial guardada en este equipo.")
+        return 1
+
+    print(f"Abriendo SUNAT en {emp['alias']}...", flush=True)
+    _prog("ABRIENDO", emp["alias"])
+    with sync_playwright() as pw:
+        navegador = lanzar(pw, True)                      # siempre visible: es para mirar
+        ctx = navegador.new_context(locale="es-PE", no_viewport=True)
+        page = ctx.new_page()
+        try:
+            fallo = sunat._login(page, ruc, *cred, sunat._Depurador(ruc, False),
+                                 config.TIMEOUT_MS / 1000)
+            if fallo:
+                print(f"No pude entrar: {fallo.estado} · {fallo.detalle}", flush=True)
+                _prog("ABIERTA", emp["alias"], "ERROR", fallo.estado)
+                navegador.close()
+                return 1
+            page.goto(config.URL_BUZON, wait_until="domcontentloaded")
+            print(f"{emp['alias']}: sesión abierta. Cierra la ventana de Chrome al terminar.",
+                  flush=True)
+            _prog("ABIERTA", emp["alias"], "OK", "")
+            # El proceso se queda vivo sosteniendo el navegador. Al cerrar la ventana,
+            # Playwright se desconecta y esto termina solo.
+            while navegador.is_connected():
+                time.sleep(1.5)
+            print(f"{emp['alias']}: ventana cerrada.", flush=True)
+        except Exception as e:                            # noqa: BLE001
+            print(f"Se interrumpió: {type(e).__name__}", flush=True)
+        finally:
+            try:
+                navegador.close()
+            except Exception:
+                pass
+    return 0
 
 
 def prueba_ultima(ruc: str | None) -> int:
@@ -290,10 +343,16 @@ def revisar_todas(a, empresas, estado, filas_notif, filas_log, revisiones) -> bo
                                 revisiones, resumen).confiable:
                     print("   recuperada en el reintento diferido", flush=True)
 
-    # Resumen de la vuelta: TODAS las empresas en un solo mensaje. Es lo que la contadora
-    # mira en Telegram para saber que el robot trabajó y qué empresa tiene algo que revisar.
+    # El único mensaje de la vuelta: si hay algo nuevo y en qué empresa. Las
+    # notificaciones se dan por avisadas SOLO si este envío se confirma; si falla,
+    # siguen contando como nuevas y la próxima vuelta las vuelve a incluir.
     if resumen and not a.silencioso and not a.sin_resumen:
-        telegram.enviar(telegram.mensaje_resumen(f"{datetime.now():%d/%m %H:%M}", resumen))
+        if telegram.enviar(telegram.mensaje_vuelta(f"{datetime.now():%d/%m %H:%M}", resumen)):
+            confirmadas = registro.marcar_avisadas()
+            if confirmadas:
+                print(f"   aviso confirmado: {confirmadas} notificacion(es) marcadas", flush=True)
+        else:
+            print("   el aviso no salio: quedan como nuevas para la proxima vuelta", flush=True)
 
     # Latido diario: si un día no llega este resumen, el robot está caído (PC apagada, error...).
     hoy = datetime.now().date().isoformat()
