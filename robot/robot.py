@@ -73,6 +73,11 @@ def procesar(empresa: dict, res: sunat.Resultado, estado: dict, silencioso: bool
         if callar:
             estado["ids"].add(nid)
         filas.append(registro.fila_notificacion(n, empresa, False))
+        if not registro.ALMACEN_OK:
+            # La base no guardó. Se recuerda en el archivo de respaldo para no volver a
+            # avisar lo mismo en cada vuelta; se pierde el reintento si Telegram falla,
+            # pero repetir sin fin es peor.
+            estado["ids"].add(nid)
         _prog("NOTIF", empresa["alias"], n["fecha_txt"], n["tipo"] or "Notificación",
               n["numero"], n["prioridad"], "silenciosa" if callar else "avisada", n["asunto"])
         nuevas += 1

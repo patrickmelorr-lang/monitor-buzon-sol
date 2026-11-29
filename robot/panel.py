@@ -82,6 +82,7 @@ class Panel:
         self._refrescar_notificaciones()
         self._refrescar_estado_tarea()
         self._revisar_telegram()
+        self._sincronizar()                      # refleja también las revisiones de fondo
 
     # ───────────────────────── datos ─────────────────────────
     @staticmethod
@@ -541,6 +542,37 @@ class Panel:
             self._programar_panel()
 
     # ───────────────────── notificaciones ────────────────────
+    def _sincronizar(self):
+        """Cada minuto lee la base y muestra lo que haya pasado fuera de esta ventana.
+
+        La tarea programada revisa aunque el panel esté cerrado. Sin esto, al abrirlo se
+        veía la última revisión hecha a mano y parecía que el monitor no trabajaba."""
+        if not self.corriendo:
+            try:
+                for ruc, r in registro.leer_ultimas_revisiones().items():
+                    fid = self.filas_emp.get(ruc)
+                    if not fid or self.tv_emp.set(fid, "ultima") == self._fmt(r["fecha"]):
+                        continue
+                    texto, clase = ESTADOS.get(r["estado"], (r["estado"], "falla"))
+                    if (r["nuevas"] or 0) > 0 and clase == "ok":
+                        texto, clase = f"{r['nuevas']} notificación(es) nueva(s)", "nuevas"
+                    self.tv_emp.item(fid, tags=(clase,))
+                    self.tv_emp.set(fid, "estado", texto)
+                    self.tv_emp.set(fid, "lista", r["en_lista"] if r["en_lista"] else "")
+                    self.tv_emp.set(fid, "nuevas", r["nuevas"] if r["nuevas"] else "")
+                    self.tv_emp.set(fid, "ultima", self._fmt(r["fecha"]))
+                self._refrescar_notificaciones()
+            except Exception:                              # noqa: BLE001
+                pass                                       # una sincronización fallida no molesta
+        self.raiz.after(60_000, self._sincronizar)
+
+    @staticmethod
+    def _fmt(fecha) -> str:
+        try:
+            return datetime.fromisoformat(str(fecha)).strftime("%d/%m %H:%M")
+        except Exception:                                  # noqa: BLE001
+            return str(fecha)[:16]
+
     def _refrescar_notificaciones(self):
         for f in self.tv_not.get_children():
             self.tv_not.delete(f)

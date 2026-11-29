@@ -17,6 +17,9 @@ import almacen
 import config
 
 PENDIENTES = config.ESTADO_VISTOS.parent / "pendientes.jsonl"
+# Se pone en False si la base rechaza una escritura. El robot lo consulta para no
+# quedarse repitiendo avisos sin enterarse.
+ALMACEN_OK = True
 
 
 def hacer_id(ruc: str, fecha_txt: str, asunto: str) -> str:
@@ -80,6 +83,16 @@ def guardar_estado(estado: dict) -> None:
     tmp.replace(config.ESTADO_VISTOS)                      # escritura atómica
 
 
+def leer_ultimas_revisiones() -> dict[str, dict]:
+    """Última revisión por empresa, para que el panel refleje también lo que hizo la
+    tarea programada mientras estaba cerrado."""
+    try:
+        with almacen.conectar() as cx:
+            return almacen.ultimas_revisiones(cx)
+    except Exception:                                      # noqa: BLE001
+        return {}
+
+
 def marcar_avisadas() -> int:
     """Da por comunicadas las notificaciones pendientes. Se llama ÚNICAMENTE cuando
     Telegram confirmó el mensaje de la vuelta."""
@@ -134,13 +147,18 @@ def fila_notificacion(n: dict, empresa: dict, alertada: bool) -> list:
     La verdad vive en SQLite; el Excel es la vista para la persona. Por eso la escritura
     en la base ocurre AQUÍ, en el instante en que se confirma, y no al final de la vuelta:
     si el proceso muriera a mitad, lo ya avisado queda registrado."""
+    global ALMACEN_OK
     try:
         with almacen.conectar() as cx:
             almacen.anotar_notificacion(
                 cx, n, empresa, alertada,
                 "carga inicial (sin alerta)" if n.get("silenciosa") else None)
+        ALMACEN_OK = True
     except Exception as e:                                 # noqa: BLE001
-        print(f"[registro] no pude anotar en SQLite ({e})", flush=True)
+        # Importante que se note: si el almacén no guarda, el monitor volvería a ver
+        # estas notificaciones como nuevas en cada vuelta y repetiría los avisos.
+        ALMACEN_OK = False
+        print(f"[registro] ¡NO PUDE GUARDAR EN LA BASE! ({e})", flush=True)
     return _fila_excel(n, empresa, alertada)
 
 
@@ -166,6 +184,15 @@ def guardar_corrida(notifs: list[list], logs: list[list], revisiones: dict[str, 
     lote = {"notifs": [], "logs": [], "revisiones": {}}
     for p in previas + [{"notifs": notifs, "logs": logs, "revisiones": revisiones}]:
         lote["notifs"] += p["notifs"]; lote["logs"] += p["logs"]; lote["revisiones"].update(p["revisiones"])
+
+    # El registro de revisiones va a la base aunque el Excel esté abierto: es lo que
+    # permite al panel saber qué pasó en las vueltas automáticas.
+    try:
+        with almacen.conectar() as cx:
+            for f in lote["logs"]:
+                almacen.anotar_revision(cx, f)
+    except Exception as e:                                 # noqa: BLE001
+        print(f"[registro] no pude anotar las revisiones ({e})", flush=True)
 
     try:
         wb = openpyxl.load_workbook(config.EXCEL_REGISTRO)

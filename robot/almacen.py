@@ -69,6 +69,31 @@ CREATE TABLE IF NOT EXISTS meta (clave TEXT PRIMARY KEY, valor TEXT);
 """
 
 
+# Columnas añadidas después de la primera versión. "CREATE TABLE IF NOT EXISTS" NO
+# modifica una tabla que ya existe, así que una base creada antes se quedaba sin ellas
+# y toda consulta que las nombrara fallaba con "no such column". Hay que añadirlas a mano.
+COLUMNAS_NUEVAS = {
+    "notificaciones": [("silenciosa", "INTEGER NOT NULL DEFAULT 0")],
+}
+
+
+def _asegurar_columnas(cx: sqlite3.Connection) -> list[str]:
+    """Pone al día el esquema de una base creada por una versión anterior."""
+    añadidas = []
+    for tabla, columnas in COLUMNAS_NUEVAS.items():
+        existentes = {r[1] for r in cx.execute(f"PRAGMA table_info({tabla})")}
+        if not existentes:
+            continue                                    # la tabla aún no existe: ya nacerá al día
+        for nombre, tipo in columnas:
+            if nombre not in existentes:
+                cx.execute(f"ALTER TABLE {tabla} ADD COLUMN {nombre} {tipo}")
+                añadidas.append(f"{tabla}.{nombre}")
+    if añadidas:
+        cx.commit()
+        print(f"[almacen] base actualizada: {', '.join(añadidas)}", flush=True)
+    return añadidas
+
+
 def conectar() -> sqlite3.Connection:
     RUTA.parent.mkdir(parents=True, exist_ok=True)
     cx = sqlite3.connect(RUTA, timeout=20)
@@ -76,6 +101,7 @@ def conectar() -> sqlite3.Connection:
     cx.execute("PRAGMA journal_mode=WAL")      # lectores y escritor conviven
     cx.execute("PRAGMA synchronous=FULL")      # no perder lo confirmado ante un corte
     cx.executescript(ESQUEMA)
+    _asegurar_columnas(cx)                     # antes de cualquier consulta que las use
     _migrar_desde_json(cx)
     return cx
 
@@ -83,34 +109,40 @@ def conectar() -> sqlite3.Connection:
 def _migrar_desde_json(cx: sqlite3.Connection) -> None:
     """Trae el estado del formato anterior la primera vez. El JSON NO se borra: queda
     como respaldo por si hubiera que volver atrás."""
-    if cx.execute("SELECT valor FROM meta WHERE clave='migrado'").fetchone():
-        return
     viejo = config.ESTADO_VISTOS
-    if viejo.exists():
-        try:
-            d = json.loads(viejo.read_text(encoding="utf-8"))
-        except Exception:
-            d = {}
-        ahora = datetime.now().isoformat(timespec="seconds")
-        # Los IDs antiguos solo guardaban la huella; se conservan para no re-avisar.
+    if not viejo.exists():
+        return
+    try:
+        d = json.loads(viejo.read_text(encoding="utf-8"))
+    except Exception:
+        return
+
+    # Se compara contra lo que ya hay en vez de usar una marca de "ya migrado". Si la
+    # base se recrea o un cambio de esquema impidió escribir, el respaldo en JSON vuelve
+    # a entrar en lugar de quedarse fuera para siempre. Todo es idempotente.
+    existentes = {r["id"] for r in cx.execute("SELECT id FROM notificaciones")}
+    faltan = [i for i in d.get("ids", []) if i not in existentes]
+    ahora = datetime.now().isoformat(timespec="seconds")
+    if faltan:
+        # Los IDs del formato anterior solo guardaban la huella. Se dan por avisados:
+        # ya se comunicaron en su momento y repetirlos sería ruido.
         cx.executemany(
             "INSERT OR IGNORE INTO notificaciones(id, ruc, detectada, asunto, avisada, "
-            "observacion) VALUES (?, '', ?, '', 1, 'migrada del registro anterior')",
-            [(i, ahora) for i in d.get("ids", [])])
-        cx.executemany("INSERT OR IGNORE INTO empresas(ruc, inicial_hecha) VALUES (?, 1)",
-                       [(r,) for r in d.get("rucs", [])])
-        for ruc, est in (d.get("ultimo") or {}).items():
-            cx.execute("INSERT INTO empresas(ruc, ultimo_estado) VALUES (?, ?) "
-                       "ON CONFLICT(ruc) DO UPDATE SET ultimo_estado=excluded.ultimo_estado",
-                       (ruc, est))
-        for clave in ("latido",):
-            if d.get(clave):
-                cx.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (clave, d[clave]))
-        if d.get("correos"):
-            cx.execute("INSERT OR REPLACE INTO meta VALUES ('correos', ?)",
-                       (json.dumps(d["correos"]),))
-    cx.execute("INSERT OR REPLACE INTO meta VALUES ('migrado', ?)",
-               (datetime.now().isoformat(timespec="seconds"),))
+            "silenciosa, observacion) VALUES (?, '', ?, '', 1, 0, 'del registro anterior')",
+            [(i, ahora) for i in faltan])
+        print(f"[almacen] recuperadas {len(faltan)} notificaciones del registro anterior",
+              flush=True)
+    cx.executemany("INSERT OR IGNORE INTO empresas(ruc, inicial_hecha) VALUES (?, 1)",
+                   [(r,) for r in d.get("rucs", [])])
+    for ruc, est in (d.get("ultimo") or {}).items():
+        cx.execute("INSERT INTO empresas(ruc, ultimo_estado) VALUES (?, ?) "
+                   "ON CONFLICT(ruc) DO UPDATE SET ultimo_estado=excluded.ultimo_estado",
+                   (ruc, est))
+    if d.get("latido"):
+        cx.execute("INSERT OR REPLACE INTO meta VALUES ('latido', ?)", (d["latido"],))
+    if d.get("correos"):
+        cx.execute("INSERT OR REPLACE INTO meta VALUES ('correos', ?)",
+                   (json.dumps(d["correos"]),))
     cx.commit()
 
 
@@ -193,6 +225,18 @@ def anotar_revision(cx: sqlite3.Connection, fila: list) -> None:
                "segundos, detalle) VALUES (?,?,?,?,?,?,?,?)",
                [str(fila[0])] + list(fila[1:8]))
     cx.commit()
+
+
+def ultimas_revisiones(cx: sqlite3.Connection) -> dict[str, dict]:
+    """La última revisión de cada empresa, venga de donde venga.
+
+    Permite que el panel muestre también lo que hizo la tarea programada mientras
+    estaba cerrado: sin esto, la pantalla quedaba congelada en la última corrida
+    hecha a mano y daba la impresión de que no estaba funcionando."""
+    filas = cx.execute(
+        "SELECT r.* FROM revisiones r JOIN (SELECT ruc, MAX(id) m FROM revisiones "
+        "GROUP BY ruc) t ON r.ruc = t.ruc AND r.id = t.m").fetchall()
+    return {f["ruc"]: dict(f) for f in filas}
 
 
 def notificaciones(cx: sqlite3.Connection, limite: int = 300) -> list[dict]:

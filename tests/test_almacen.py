@@ -46,14 +46,52 @@ class TestMigracion:
             almacen.cargar_estado(cx)
         assert config.ESTADO_VISTOS.exists()
 
-    def test_solo_migra_una_vez(self, db):
+    def test_recupera_lo_que_falte_en_cada_apertura(self, db):
+        """El respaldo se compara con lo que hay, no con una marca de 'ya migrado'.
+
+        Con la marca, una base que no pudo escribir (por ejemplo tras un cambio de
+        esquema) se quedaba vacía para siempre y el monitor volvía a ver todo como
+        nuevo en cada vuelta. Reimportar lo que falte es inofensivo y repara eso."""
         config.ESTADO_VISTOS.parent.mkdir(parents=True, exist_ok=True)
         config.ESTADO_VISTOS.write_text(json.dumps({"ids": ["aaa"], "rucs": []}), encoding="utf-8")
         with almacen.conectar() as cx:
-            almacen.cargar_estado(cx)
-        config.ESTADO_VISTOS.write_text(json.dumps({"ids": ["zzz"], "rucs": []}), encoding="utf-8")
+            assert almacen.cargar_estado(cx)["ids"] == {"aaa"}
+        config.ESTADO_VISTOS.write_text(json.dumps({"ids": ["aaa", "zzz"], "rucs": []}),
+                                        encoding="utf-8")
         with almacen.conectar() as cx:
-            assert "zzz" not in almacen.cargar_estado(cx)["ids"]
+            assert almacen.cargar_estado(cx)["ids"] == {"aaa", "zzz"}
+
+    def test_no_duplica_al_reimportar(self, db):
+        config.ESTADO_VISTOS.parent.mkdir(parents=True, exist_ok=True)
+        config.ESTADO_VISTOS.write_text(json.dumps({"ids": ["aaa"], "rucs": []}), encoding="utf-8")
+        for _ in range(3):
+            with almacen.conectar() as cx:
+                almacen.cargar_estado(cx)
+        with almacen.conectar() as cx:
+            assert cx.execute("SELECT COUNT(*) c FROM notificaciones").fetchone()["c"] == 1
+
+
+class TestEsquema:
+    def test_anade_columnas_a_una_base_vieja(self, db, monkeypatch):
+        """Reproduce el fallo real: una base creada por una versión anterior no tenía
+        la columna 'silenciosa' y toda consulta que la nombraba reventaba."""
+        import sqlite3
+        almacen.RUTA.parent.mkdir(parents=True, exist_ok=True)
+        vieja = sqlite3.connect(almacen.RUTA)
+        vieja.executescript(
+            "CREATE TABLE notificaciones (id TEXT PRIMARY KEY, ruc TEXT, alias TEXT, "
+            "buzon TEXT, deposito TEXT, detectada TEXT, asunto TEXT, tipo TEXT, numero TEXT, "
+            "etiqueta TEXT, prioridad TEXT, avisada INTEGER DEFAULT 0, fecha_aviso TEXT, "
+            "estado TEXT, observacion TEXT);")
+        vieja.execute("INSERT INTO notificaciones(id, ruc, asunto, avisada) "
+                      "VALUES ('viejo', ?, 'Previa', 1)", (RUC_FALSO,))
+        vieja.commit()
+        vieja.close()
+
+        with almacen.conectar() as cx:                     # debe repararse sola
+            cols = {r[1] for r in cx.execute("PRAGMA table_info(notificaciones)")}
+            assert "silenciosa" in cols
+            assert "viejo" in almacen.cargar_estado(cx)["ids"]   # y no perder lo que había
 
     def test_arranca_vacio_sin_archivo_previo(self, db):
         with almacen.conectar() as cx:
