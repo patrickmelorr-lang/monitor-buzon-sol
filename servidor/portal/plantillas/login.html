@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block titulo %}Entrar{% endblock %}
+
+{% block contenido %}
+<div class="tarjeta tarjeta-entrada">
+  <h1>Entrar al monitor</h1>
+  <p class="apunte">Una sola contraseña, compartida por el equipo de contabilidad.</p>
+
+  {% if error %}
+    <p class="aviso aviso-falla">{{ error }}</p>
+  {% endif %}
+
+  {% for falla in sin_configurar %}
+    <p class="aviso aviso-duda">{{ falla }}</p>
+  {% endfor %}
+
+  <form method="post" action="/login" autocomplete="off">
+    <input type="hidden" name="destino" value="{{ destino }}">
+    <label for="clave">Contraseña</label>
+    <input id="clave" name="clave" type="password" required autofocus
+           autocomplete="current-password" inputmode="text">
+    <button type="submit" class="boton boton-principal">Entrar</button>
+  </form>
+</div>
+{% endblock %}

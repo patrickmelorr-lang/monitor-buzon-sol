@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{% block titulo %}{{ marca.titulo }}{% endblock %} — {{ marca.organizacion }}</title>
+  <link rel="stylesheet" href="/estaticos/estilo.css">
+</head>
+<body>
+<header class="cabecera">
+  <div class="cabecera-interior">
+    <div class="marca">
+      <span class="marca-titulo">{{ marca.titulo|upper }}</span>
+      <span class="marca-org">{{ marca.organizacion }}</span>
+    </div>
+    {% if papel is defined and papel %}
+    <nav class="menu">
+      <a href="/" class="{{ 'activo' if request.url.path == '/' }}">Panel</a>
+      <a href="/notificaciones" class="{{ 'activo' if request.url.path == '/notificaciones' }}">Notificaciones</a>
+      {% if es_admin %}
+      <a href="/acciones" class="{{ 'activo' if request.url.path.startswith('/acciones') }}">Acciones</a>
+      {% endif %}
+      <a href="/salir" class="salir">Salir</a>
+    </nav>
+    {% endif %}
+  </div>
+</header>
+
+<main class="contenido">
+  {% if papel is defined and papel %}
+    <p class="papel">Sesión iniciada como {{ 'administrador' if es_admin else 'consulta' }}.</p>
+  {% endif %}
+  {% if aviso_base %}
+    <p class="aviso aviso-falla">{{ aviso_base }}</p>
+  {% endif %}
+  {% block contenido %}{% endblock %}
+</main>
+
+<footer class="pie">
+  <span>{{ marca.organizacion }} — uso interno. La información proviene del Buzón SOL de SUNAT.</span>
+</footer>
+</body>
+</html>

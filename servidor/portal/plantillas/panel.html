@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block titulo %}Panel{% endblock %}
+
+{% block contenido %}
+<section class="vuelta">
+  <div class="vuelta-dato">
+    <span class="rotulo">Última revisión completa</span>
+    <strong>{{ resumen.ultima_vuelta_texto if resumen else "sin datos" }}</strong>
+    {% if resumen and resumen.ultima_vuelta_hace %}
+      <span class="apunte">{{ resumen.ultima_vuelta_hace }}</span>
+    {% endif %}
+  </div>
+  <div class="vuelta-dato">
+    <span class="rotulo">Próxima revisión</span>
+    <strong>{{ proxima }}</strong>
+    {% if automatico %}
+      <span class="apunte">el servidor revisa cada {{ intervalo|default(30) }} minutos</span>
+    {% else %}
+      <span class="apunte estado-falla">revisión automática apagada</span>
+    {% endif %}
+  </div>
+  {% if solicitud.pendiente %}
+  <div class="vuelta-dato">
+    <span class="rotulo">Revisión pedida a mano</span>
+    <strong>pendiente</strong>
+    <span class="apunte">se atiende en la próxima vuelta del servidor</span>
+  </div>
+  {% endif %}
+</section>
+
+{% if resumen %}
+<section class="cifras">
+  <div class="cifra">
+    <span class="numero">{{ resumen.pendientes }}</span>
+    <span class="rotulo">Notificaciones por revisar</span>
+  </div>
+  <div class="cifra {{ 'cifra-alerta' if resumen.alta_pendiente }}">
+    <span class="numero">{{ resumen.alta_pendiente }}</span>
+    <span class="rotulo">De prioridad alta</span>
+  </div>
+  <div class="cifra">
+    <span class="numero">{{ resumen.notificaciones }}</span>
+    <span class="rotulo">Registradas en total</span>
+  </div>
+  <div class="cifra {{ 'cifra-alerta' if resumen.sin_avisar }}">
+    <span class="numero">{{ resumen.sin_avisar }}</span>
+    <span class="rotulo">Aviso por Telegram sin confirmar</span>
+  </div>
+</section>
+{% endif %}
+
+<h1>Empresas vigiladas</h1>
+<p class="apunte">
+  {{ empresas|length }} empresa{{ 's' if empresas|length != 1 }} en la base.
+  Primero las que tienen novedades o alguna falla.
+</p>
+
+{% if empresas %}
+<div class="tabla-marco">
+  <table class="tabla">
+    <thead>
+      <tr>
+        <th>Empresa</th>
+        <th>RUC</th>
+        <th>Estado de la última revisión</th>
+        <th class="num">En el buzón</th>
+        <th class="num">Nuevas</th>
+        <th>Hora</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for e in empresas %}
+      <tr class="fila-{{ e.clase }}">
+        <td data-rotulo="Empresa"><strong>{{ e.alias }}</strong></td>
+        <td data-rotulo="RUC" class="monoespacio">{{ e.ruc_visible }}</td>
+        <td data-rotulo="Estado"><span class="estado estado-{{ e.clase }}">{{ e.estado }}</span></td>
+        <td data-rotulo="En el buzón" class="num">{{ e.en_buzon if e.en_buzon else "—" }}</td>
+        <td data-rotulo="Nuevas" class="num">{{ e.nuevas if e.nuevas else "—" }}</td>
+        <td data-rotulo="Hora">
+          {{ e.revisada }}
+          {% if e.revisada_hace %}<span class="apunte">{{ e.revisada_hace }}</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="aviso aviso-duda">Todavía no hay empresas registradas en la base.
+  Aparecerán en cuanto el robot haga su primera revisión.</p>
+{% endif %}
+{% endblock %}

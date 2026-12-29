@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block titulo %}Notificaciones{% endblock %}
+
+{% block contenido %}
+<h1>Notificaciones depositadas</h1>
+<p class="apunte">De la más reciente a la más antigua, según la fecha en que SUNAT la depositó.</p>
+
+<form class="filtros" method="get" action="/notificaciones">
+  <div class="filtro">
+    <label for="empresa">Empresa</label>
+    <select id="empresa" name="empresa">
+      <option value="">Todas</option>
+      {% for e in empresas %}
+      <option value="{{ e.ruc }}" {{ 'selected' if e.ruc == empresa }}>
+        {{ e.alias }} ({{ e.cantidad }})
+      </option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="filtro">
+    <label for="prioridad">Prioridad</label>
+    <select id="prioridad" name="prioridad">
+      <option value="">Todas</option>
+      <option value="ALTA" {{ 'selected' if prioridad == 'ALTA' }}>Alta</option>
+      <option value="MEDIA" {{ 'selected' if prioridad == 'MEDIA' }}>Media</option>
+      <option value="BAJA" {{ 'selected' if prioridad == 'BAJA' }}>Baja</option>
+    </select>
+  </div>
+  <div class="filtro filtro-botones">
+    <button type="submit" class="boton boton-principal">Filtrar</button>
+    <a class="boton boton-plano" href="/notificaciones">Quitar filtros</a>
+  </div>
+</form>
+
+<p class="apunte">{{ filas|length }} notificación{{ 'es' if filas|length != 1 }} en pantalla.</p>
+
+{% if filas %}
+<div class="tabla-marco">
+  <table class="tabla">
+    <thead>
+      <tr>
+        <th>Prioridad</th>
+        <th>Empresa</th>
+        <th>Depositada por SUNAT</th>
+        <th>Documento</th>
+        <th>Número</th>
+        <th>Detectada</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for n in filas %}
+      <tr>
+        <td data-rotulo="Prioridad">
+          <span class="prioridad prioridad-{{ n.prioridad|lower }}">{{ n.prioridad|capitalize }}</span>
+        </td>
+        <td data-rotulo="Empresa"><strong>{{ n.alias }}</strong></td>
+        <td data-rotulo="Depositada">{{ n.deposito }}</td>
+        <td data-rotulo="Documento">
+          {{ n.tipo }}
+          {# La etiqueta de SUNAT suele coincidir con el tipo; repetirla solo estorba. #}
+          {% if n.etiqueta and n.etiqueta|upper != n.tipo|upper %}
+            <span class="apunte">{{ n.etiqueta }}</span>
+          {% endif %}
+        </td>
+        <td data-rotulo="Número" class="monoespacio">{{ n.numero }}</td>
+        <td data-rotulo="Detectada">
+          {{ n.detectada }}
+          {% if n.detectada_hace %}<span class="apunte">{{ n.detectada_hace }}</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+<p class="apunte">
+  El documento completo se lee en el Buzón SOL de SUNAT; aquí solo está el registro de que llegó.
+</p>
+{% else %}
+<p class="aviso aviso-duda">No hay notificaciones que coincidan con el filtro.</p>
+{% endif %}
+{% endblock %}

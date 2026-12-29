@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block titulo %}Acciones{% endblock %}
+
+{% block contenido %}
+<h1>Acciones del administrador</h1>
+<p class="apunte">
+  Estas dos acciones cambian lo que hará el servidor. El portal no ejecuta el robot:
+  deja la orden escrita y el temporizador del sistema la recoge en su próximo tic.
+</p>
+
+{% if hecho == 'solicitada' %}
+  <p class="aviso aviso-bien">Revisión solicitada. Se atenderá en la próxima vuelta del servidor.</p>
+{% elif hecho == 'activada' %}
+  <p class="aviso aviso-bien">Revisión automática activada.</p>
+{% elif hecho == 'desactivada' %}
+  <p class="aviso aviso-duda">Revisión automática desactivada. El buzón deja de vigilarse.</p>
+{% endif %}
+
+<div class="tarjeta">
+  <h2>Revisar ahora</h2>
+  <p>
+    Pide una vuelta fuera de horario. No abre Chrome desde aquí ni interrumpe una
+    revisión en curso: deja la petición anotada y el servidor la toma cuando esté libre.
+  </p>
+  {% if solicitud.pendiente %}
+    <p class="aviso aviso-duda">
+      Ya hay una revisión pedida el {{ solicitud.solicitado }} y todavía sin atender.
+      Pedir otra solo cambia la hora de la petición.
+    </p>
+  {% endif %}
+  <form method="post" action="/acciones/revisar">
+    <button type="submit" class="boton boton-principal">Revisar ahora</button>
+  </form>
+</div>
+
+<div class="tarjeta">
+  <h2>Revisión automática</h2>
+  <p>
+    Estado actual:
+    {% if automatico.activo %}
+      <strong class="estado-bien">activada</strong>, cada {{ intervalo }} minutos.
+    {% else %}
+      <strong class="estado-falla">desactivada</strong>.
+      Mientras siga así, nadie está mirando el Buzón SOL.
+    {% endif %}
+  </p>
+  {% if automatico.cambiado %}
+    <p class="apunte">Último cambio: {{ automatico.cambiado }} ({{ automatico.por }}).</p>
+  {% endif %}
+  <form method="post" action="/acciones/automatico">
+    <input type="hidden" name="activo" value="{{ 'no' if automatico.activo else 'si' }}">
+    <button type="submit" class="boton {{ 'boton-peligro' if automatico.activo else 'boton-principal' }}">
+      {{ 'Desactivar la revisión automática' if automatico.activo else 'Activar la revisión automática' }}
+    </button>
+  </form>
+  <p class="apunte">
+    Desactivar no detiene una revisión que ya esté corriendo; impide las siguientes.
+  </p>
+</div>
+{% endblock %}

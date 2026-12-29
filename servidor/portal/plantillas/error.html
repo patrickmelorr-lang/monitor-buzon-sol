@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block titulo %}Error {{ codigo }}{% endblock %}
+
+{% block contenido %}
+<div class="tarjeta">
+  <h1>No se puede mostrar esta página</h1>
+  <p>{{ detalle }}</p>
+  <p class="apunte">Código {{ codigo }}.</p>
+  <a class="boton boton-principal" href="/">Volver al panel</a>
+</div>
+{% endblock %}

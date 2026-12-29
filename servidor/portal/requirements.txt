@@ -1,0 +1,11 @@
+# Portal web del Monitor de Notificaciones SUNAT.
+# Nada de frontend: el HTML y el CSS son propios. SQLite viene con Python.
+#
+# Mínimos, no versiones exactas: el portal usa la firma moderna de
+# TemplateResponse(request, nombre, contexto), que existe desde Starlette 0.29 y
+# es la única que admite Starlette 1.x. Probado con fastapi 0.163 / jinja2 3.1.6.
+fastapi>=0.112,<2
+uvicorn>=0.30
+jinja2>=3.1.3
+itsdangerous>=2.1          # firma la cookie de sesión (SessionMiddleware)
+python-multipart>=0.0.9    # lectura de los formularios (login y acciones)

@@ -44,3 +44,7 @@ venv/
 
 # Lista local de términos privados del guardián (nombres de empresas)
 .patrones-privados
+
+# Paquetes de contexto para IA: duplican todo el código del repo en un solo archivo.
+# Están saneados (sin claves ni RUC), pero no aportan nada al repositorio público.
+PAQUETE-CONTEXTO*.md
