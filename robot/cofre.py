@@ -25,7 +25,7 @@ import config
 import credenciales
 import registro
 
-ARCHIVO = config.ROBOT / "credenciales.cifradas"
+ARCHIVO = config.RUTA_COFRE
 VUELTAS = 600_000                      # iteraciones PBKDF2: encarece el probar contraseñas a la fuerza
 
 

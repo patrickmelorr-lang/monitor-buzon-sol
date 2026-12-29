@@ -1,15 +1,31 @@
-"""Rutas y constantes del monitor de Buzón SOL."""
+"""Rutas y constantes del monitor de Buzón SOL.
+
+Las rutas se pueden mover con variables de entorno. Hace falta en el servidor: el
+servicio corre con un usuario que **no puede escribir en la carpeta del código** (está
+montada como solo lectura, a propósito), así que los datos viven aparte.
+
+    DATA_DIR  dónde van la base, el estado y el Excel   (por defecto: robot/data)
+    LOG_DIR   dónde van los registros                   (por defecto: robot/logs)
+    COFRE     ruta del archivo de credenciales cifradas (por defecto: robot/)
+"""
 
 from __future__ import annotations
+import os
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent          # carpeta NOTIFICACIONES-SUNAT
 ROBOT = Path(__file__).resolve().parent
 
+DIR_DATOS = Path(os.environ.get("DATA_DIR") or (ROBOT / "data"))
+DIR_LOGS = Path(os.environ.get("LOG_DIR") or (ROBOT / "logs"))
+
 EXCEL_CLAVES = RAIZ / "CLAVE SOL.xlsx"                  # solo se lee en la migración
-EXCEL_REGISTRO = RAIZ / "REGISTRO-NOTIFICACIONES-SUNAT.xlsx"
-ESTADO_VISTOS = ROBOT / "data" / "vistos.json"          # fuente de verdad anti-duplicados
-DIR_LOGS = ROBOT / "logs"
+# En el servidor el Excel viaja a la carpeta de datos; en la PC sigue junto al proyecto.
+EXCEL_REGISTRO = (DIR_DATOS / "REGISTRO-NOTIFICACIONES-SUNAT.xlsx"
+                  if os.environ.get("DATA_DIR")
+                  else RAIZ / "REGISTRO-NOTIFICACIONES-SUNAT.xlsx")
+ESTADO_VISTOS = DIR_DATOS / "vistos.json"               # respaldo del anti-duplicados
+RUTA_COFRE = Path(os.environ.get("COFRE") or (ROBOT / "credenciales.cifradas"))
 
 # Administrador de Credenciales de Windows (keyring)
 KR_SERVICIO_SOL = "sunat-sol"                           # usuario = RUC, secreto = "USUARIO|CLAVE"

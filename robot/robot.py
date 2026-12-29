@@ -43,6 +43,18 @@ def _prog(*campos) -> None:
 
 
 def lanzar(pw, visible: bool):
+    """Abre el navegador.
+
+    SUNAT corta la conexión (ERR_CONNECTION_RESET) de los navegadores sin pantalla.
+    Probado en el servidor el 29/12: sin pantalla falla siempre, con pantalla responde
+    200 tres de tres veces. Por eso el modo "visible" no es un lujo, es el requisito.
+
+    En Windows hay escritorio. En el servidor Linux no, y la pantalla la pone Xvfb
+    (el servicio arranca con `xvfb-run`): el navegador NO finge tener pantalla,
+    realmente la tiene, solo que nadie la mira.
+    """
+    if sys.platform.startswith("linux"):
+        return pw.chromium.launch(headless=not visible)     # Chromium propio + Xvfb
     try:
         return pw.chromium.launch(channel="chrome", headless=not visible)   # Chrome instalado
     except Exception:

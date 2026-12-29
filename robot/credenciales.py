@@ -17,6 +17,9 @@ import openpyxl
 import config
 
 
+_cofre_abierto: dict | None = None      # se descifra una vez por proceso
+
+
 def _secreto(servicio: str, clave: str, env: str) -> str | None:
     """Primero el Administrador de Windows; si no, una variable de entorno (para GitHub Actions)."""
     try:
@@ -28,13 +31,56 @@ def _secreto(servicio: str, clave: str, env: str) -> str | None:
     return os.environ.get(env)
 
 
+def _del_cofre() -> dict:
+    """Abre el cofre cifrado con la contraseña de COFRE_PASSWORD.
+
+    Es la vía del servidor Linux: allí no hay Administrador de Credenciales de Windows.
+    El archivo cifrado y la contraseña viven separados, con permiso 600, y solo los lee
+    el usuario del servicio. Se descifra una sola vez y queda en memoria.
+    """
+    global _cofre_abierto
+    if _cofre_abierto is not None:
+        return _cofre_abierto
+    _cofre_abierto = {}
+    password = os.environ.get("COFRE_PASSWORD")
+    if not (password and config.RUTA_COFRE.exists()):
+        return _cofre_abierto
+    try:
+        import json
+
+        import cofre                                   # tardío: evita una importación circular
+        crudo = config.RUTA_COFRE.read_bytes()
+        _cofre_abierto = json.loads(cofre._llave(password, crudo[:16]).decrypt(crudo[16:]))
+        print(f"[credenciales] cofre abierto: {len(_cofre_abierto.get('sol', {}))} empresas",
+              flush=True)
+    except Exception as e:                             # noqa: BLE001
+        print(f"[credenciales] no pude abrir el cofre: {type(e).__name__}", flush=True)
+    return _cofre_abierto
+
+
 def obtener_sol(ruc: str) -> tuple[str, str] | None:
-    """Devuelve (usuario, clave) o None si ese RUC no fue migrado."""
-    secreto = keyring.get_password(config.KR_SERVICIO_SOL, ruc)
-    if not secreto:
-        return None
-    usuario, _, clave = secreto.partition("|")
-    return usuario, clave
+    """Devuelve (usuario, clave) de una empresa, o None si no hay credencial.
+
+    Tres orígenes, en orden: el Administrador de Credenciales de Windows (la PC),
+    el cofre cifrado (el servidor Linux) y una variable de entorno por RUC.
+    """
+    try:
+        secreto = keyring.get_password(config.KR_SERVICIO_SOL, ruc)
+        if secreto:
+            usuario, _, clave = secreto.partition("|")
+            return usuario, clave
+    except Exception:
+        pass                                           # sin almacén del sistema: seguimos
+
+    d = _del_cofre().get("sol", {}).get(ruc)
+    if d:
+        return d["usuario"], d["clave"]
+
+    suelto = os.environ.get(f"SOL_{ruc}")              # "USUARIO|CLAVE"
+    if suelto and "|" in suelto:
+        usuario, _, clave = suelto.partition("|")
+        return usuario, clave
+    return None
 
 
 def obtener_telegram() -> tuple[str, str] | None:

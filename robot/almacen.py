@@ -22,7 +22,7 @@ from pathlib import Path
 
 import config
 
-RUTA = config.ESTADO_VISTOS.parent / "monitor.db"
+RUTA = config.DIR_DATOS / "monitor.db"
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS notificaciones (
