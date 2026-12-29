@@ -1,0 +1,52 @@
+[Unit]
+Description=Monitor SUNAT - portal web (FastAPI), solo por Tailscale
+Wants=tailscaled.service network-online.target
+After=tailscaled.service network-online.target
+# Tras un corte de luz Tailscale puede tardar: no rendirse.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=sunatmon
+Group=sunatmon
+WorkingDirectory=/opt/sunat-monitor/app/servidor/portal
+Environment=HOME=/tmp
+Environment=TZ=America/Lima
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=DATA_DIR=/opt/sunat-monitor/data
+Environment=HOST=100.71.255.53
+Environment=PORT=8732
+# Modulo del portal (modulo:objeto) y carpeta desde la que se importa.
+Environment=PORTAL_APP=app:app
+Environment=PORTAL_DIR=/opt/sunat-monitor/app/servidor/portal
+EnvironmentFile=/etc/sunat-monitor/sunat-monitor.env
+# La web no necesita las claves: se le retiran del entorno y no puede leer el cofre.
+UnsetEnvironment=COFRE_PASSWORD TG_TOKEN TG_CHAT_ID
+InaccessiblePaths=-/opt/sunat-monitor/data/credenciales.cifradas
+ExecStartPre=/bin/sh /opt/sunat-monitor/app/servidor/despliegue/bin/esperar-ip.sh
+ExecStart=/opt/sunat-monitor/venv/bin/python -m uvicorn ${PORTAL_APP} --app-dir ${PORTAL_DIR} --host ${HOST} --port ${PORT}
+TimeoutStartSec=180
+Restart=on-failure
+RestartSec=15
+UMask=0027
+
+ReadWritePaths=/opt/sunat-monitor/data
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

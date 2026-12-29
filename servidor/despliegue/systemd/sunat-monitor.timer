@@ -1,0 +1,18 @@
+[Unit]
+Description=Monitor SUNAT - despierta cada 5 min; revisa cada 30 o cuando se pida
+
+[Timer]
+# Despierta seguido, pero NO revisa en cada despertar: el robot decide.
+#   - Si toca por calendario (INTERVALO_MIN, 30 por defecto), revisa.
+#   - Si alguien pulso "Revisar ahora" en el portal, revisa aunque no toque.
+#   - Si el automatico esta en pausa y nadie pidio nada, sale en milisegundos.
+# Asi el boton del portal responde en pocos minutos sin que la web ejecute procesos.
+# Un despertar en vacio no abre el navegador: solo lee dos archivos y termina.
+OnCalendar=*:0/5
+RandomizedDelaySec=45
+# Si el equipo estaba apagado a la hora prevista, revisa al encender.
+Persistent=true
+Unit=sunat-monitor.service
+
+[Install]
+WantedBy=timers.target

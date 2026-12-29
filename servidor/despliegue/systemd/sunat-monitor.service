@@ -1,0 +1,47 @@
+[Unit]
+Description=Monitor SUNAT - una revision de buzones
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=sunatmon
+Group=sunatmon
+WorkingDirectory=/opt/sunat-monitor/app
+# HOME apunta al /tmp privado: el usuario no tiene carpeta propia y Chromium necesita una.
+Environment=HOME=/tmp
+Environment=TZ=America/Lima
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/sunat-monitor/pw-browsers
+Environment=DATA_DIR=/opt/sunat-monitor/data
+Environment=LOG_DIR=/opt/sunat-monitor/data/logs
+Environment=COFRE=/opt/sunat-monitor/data/credenciales.cifradas
+EnvironmentFile=/etc/sunat-monitor/sunat-monitor.env
+# --programado: el robot decide si le toca revisar (ver sunat-monitor.timer).
+# --visible: imprescindible. Sin pantalla, SUNAT corta la conexion; la pantalla la
+# pone xvfb-run, asi que el navegador la tiene de verdad aunque nadie la mire.
+ExecStart=/usr/bin/xvfb-run -a --server-args="-screen 0 1400x900x24" /opt/sunat-monitor/venv/bin/python /opt/sunat-monitor/app/robot/robot.py --programado --visible --log
+# Tope de una revision colgada (una normal tarda unos 6 min).
+TimeoutStartSec=25min
+UMask=0027
+Nice=10
+MemoryMax=2500M
+
+# Encierro: todo de solo lectura salvo los datos.
+ReadWritePaths=/opt/sunat-monitor/data
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

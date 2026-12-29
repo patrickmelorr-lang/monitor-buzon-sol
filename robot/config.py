@@ -63,4 +63,7 @@ PAUSA_REINTENTO_S = 5
 # Corte de circuito: tras N empresas seguidas con falla de transporte, se abandona la
 # vuelta y se manda UN solo aviso. Evita 11 mensajes idénticos cuando SUNAT está caído.
 CORTE_CIRCUITO = 3
+# Cada cuánto toca una vuelta completa. El temporizador puede despertar más seguido
+# (para atender el botón del portal); el robot decide aquí si de verdad le toca.
+INTERVALO_MIN = int(os.environ.get("INTERVALO_MIN") or 30)
 HORA_LATIDO = 8                                         # resumen diario "sigo vivo" desde las 08:00

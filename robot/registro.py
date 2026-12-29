@@ -83,6 +83,28 @@ def guardar_estado(estado: dict) -> None:
     tmp.replace(config.ESTADO_VISTOS)                      # escritura atómica
 
 
+def minutos_desde_ultima_vuelta() -> float | None:
+    """Cuánto hace que terminó la última vuelta completa. None si nunca hubo una."""
+    try:
+        with almacen.conectar() as cx:
+            f = cx.execute("SELECT valor FROM meta WHERE clave='ultima_vuelta'").fetchone()
+        if not f:
+            return None
+        return (datetime.now() - datetime.fromisoformat(f["valor"])).total_seconds() / 60
+    except Exception:                                      # noqa: BLE001
+        return None
+
+
+def marcar_vuelta() -> None:
+    try:
+        with almacen.conectar() as cx:
+            cx.execute("INSERT OR REPLACE INTO meta VALUES ('ultima_vuelta', ?)",
+                       (datetime.now().isoformat(timespec="seconds"),))
+            cx.commit()
+    except Exception:                                      # noqa: BLE001
+        pass
+
+
 def leer_ultimas_revisiones() -> dict[str, dict]:
     """Última revisión por empresa, para que el panel refleje también lo que hizo la
     tarea programada mientras estaba cerrado."""

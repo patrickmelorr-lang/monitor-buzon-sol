@@ -22,6 +22,7 @@ import config
 import credenciales
 import registro
 import reglas
+import senales
 import sunat
 import telegram
 
@@ -111,6 +112,8 @@ def main() -> int:
     ap.add_argument("--prueba-telegram", action="store_true")
     ap.add_argument("--prueba-ultima", action="store_true",
                     help="manda la notificación más reciente registrada de cada empresa")
+    ap.add_argument("--programado", action="store_true",
+                    help="lo usa el temporizador: revisa solo si toca o si se pidió desde el portal")
     ap.add_argument("--abrir", action="store_true",
                     help="abre SUNAT en una empresa y deja la ventana abierta para revisar")
     ap.add_argument("--sin-resumen", action="store_true",
@@ -151,6 +154,17 @@ def main() -> int:
         print("No hay empresas para revisar (revisa MONITOREAR = SÍ o el RUC).")
         return 1
 
+    # Lanzado por el temporizador: él despierta seguido, pero aquí se decide si toca.
+    # Así "Revisar ahora" del portal responde en minutos sin que la web ejecute nada.
+    if a.programado:
+        motivo = senales.por_que_corre(registro.minutos_desde_ultima_vuelta(),
+                                       config.INTERVALO_MIN)
+        if not motivo:
+            return 0                                   # ni toca por calendario ni se pidió
+        print(f"revisión {motivo}", flush=True)
+        if motivo == "solicitud":
+            senales.atender_solicitud()                # antes de empezar, no después
+
     if not _tomar_lock():
         print("Ya hay una revisión en curso (botón o tarea). No arranco otra.")
         return 0
@@ -162,8 +176,17 @@ def main() -> int:
         # Aunque se cierre la ventana o falle una empresa, lo ya leído queda en el Excel
         # (vistos.json se guarda tras cada empresa; sin esto el Excel quedaba atrás).
         registro.guardar_corrida(filas_notif, filas_log, revisiones)
+        registro.marcar_vuelta()
         _soltar_lock()
-    return 1 if hubo_falla else 0
+
+    # Que una empresa no cargue es parte del funcionamiento normal: se reintenta sola.
+    # Devolver error por eso dejaría el servicio marcado como "failed" casi siempre, y
+    # entonces `systemctl --failed` —la revisión semanal del servidor— dejaría de
+    # servir para detectar problemas de verdad. El código de salida se reserva para
+    # "no pude ni empezar"; lo demás se cuenta por Telegram y en el registro.
+    if hubo_falla:
+        print("(hubo empresas sin verificar; se reintentan en la próxima vuelta)", flush=True)
+    return 0
 
 
 def abrir_sesion(ruc: str) -> int:
